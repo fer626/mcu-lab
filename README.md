@@ -16,9 +16,13 @@ message passes an AES-128-GCM tag check and a sequence-number check.
 - S3 hub: broadcasts a public `hola` every 10 s (trigger only, no secret) and
   renders on the OLED the name + message of each node that answers **with a
   valid tag**.
-- C3 node: replies `"<received> mundo"` encrypted with its role key (the test
+- C3 node: replies `"Hola mundo, Neko"` encrypted with its role key (the test
   node uses the `TINACO` key), with `src`, `dst`, `seq` and the header as AAD.
 - Replay is rejected: a repeated `seq` is dropped before decryption.
+- OTA v2 over ESP-NOW: the S3 gateway streams `manifest.json` + `app.bin` from
+  `neko-cli ota serve` and pushes authenticated 220-byte chunks to the C3; the
+  OLED shows a progress bar, and the bootloader rolls back automatically if the
+  new image fails its self-test. See [`docs/OTA-PROTOCOL.md`](docs/OTA-PROTOCOL.md).
 - Builds one firmware per target from a single source tree via GitHub Actions.
 
 ### Security model
@@ -62,7 +66,7 @@ Address `0x3C`. Pins, channel and power live in [`main/board.h`](main/board.h).
 
 1. Flash `out-a` (S3) and `out-b` (C3) from the Actions artifacts.
 2. On the S3 console you should see `AUTH OK <- c3-XXXX ...`; the OLED shows
-   `c3-XXXX` / `hola mundo`.
+   `c3-XXXX` / `Hola mundo, Neko`.
 3. Change one byte of `K_TINACO` in the hub and rebuild: you get `AUTH FAILED`
    and the OLED stays empty.
 4. Replay an old frame: `replay seq=... (last=...)` is logged and discarded.
@@ -77,6 +81,10 @@ main/
 ├── ssd1306.c/.h    # minimal OLED driver + 5x7 font
 ├── protocol.h      # secure message structs
 ├── crypto.c/.h     # AES-128-GCM seal/open
+├── protocol_ota.c/.h  # pure C11 OTA v2 framing, CRC32, SHA-256, decisions
+├── ota_crypto.c/.h    # AES-128-GCM seal/open for OTA frames
+├── ota_receiver.c/.h  # C3 OTA receiver, NVS progress, auto-test
+├── ota_gateway.c/.h   # S3 HTTP LAN -> ESP-NOW gateway, ACK/NACK resume
 ├── secrets.h       # REAL KEYS - gitignored
 └── secrets_dev.h   # public dev keys (CI fallback)
 ```
@@ -98,10 +106,14 @@ AES-128-GCM y la comprobación de secuencia.
 - Muestra info del chip y la MAC al arrancar.
 - Hub S3: difunde un `hola` público cada 10 s (solo disparador) y muestra en la
   OLED el nombre + mensaje de cada nodo que responde **con tag válido**.
-- Nodo C3: responde `"<recibido> mundo"` cifrado con la clave de su rol (el
+- Nodo C3: responde `"Hola mundo, Neko"` cifrado con la clave de su rol (el
   nodo de prueba usa la clave `TINACO`), con `src`, `dst`, `seq` y la cabecera
   como AAD.
 - Los repetidos se descartan: un `seq` ya visto se ignora antes de descifrar.
+- OTA v2 por ESP-NOW: el gateway S3 descarga `manifest.json` + `app.bin` de
+  `neko-cli ota serve` y envía chunks autenticados de 220 B al C3; la OLED
+  muestra la barra de progreso y el bootloader hace rollback si la imagen nueva
+  no pasa el auto-test. Ver [`docs/OTA-PROTOCOL.md`](docs/OTA-PROTOCOL.md).
 - Compila un firmware por target desde un único árbol con GitHub Actions.
 
 ### Modelo de seguridad
@@ -145,7 +157,7 @@ Dirección `0x3C`. Pines, canal y potencia en [`main/board.h`](main/board.h).
 
 1. Flashea `out-a` (S3) y `out-b` (C3) desde los artefactos de Actions.
 2. En la consola del S3 debe aparecer `AUTH OK <- c3-XXXX ...`; la OLED muestra
-   `c3-XXXX` / `hola mundo`.
+   `c3-XXXX` / `Hola mundo, Neko`.
 3. Cambia 1 byte de `K_TINACO` en el hub y recompila: sale `AUTH FAILED` y la
    OLED se queda vacía.
 4. Repite un paquete viejo: se registra `replay seq=... (last=...)` y se descarta.
@@ -160,6 +172,10 @@ main/
 ├── ssd1306.c/.h    # driver OLED mínimo + fuente 5x7
 ├── protocol.h      # structs del mensaje seguro
 ├── crypto.c/.h     # AES-128-GCM seal/open
+├── protocol_ota.c/.h  # protocolo OTA v2 puro C11: framing, CRC32, SHA-256
+├── ota_crypto.c/.h    # sello/apertura GCM de tramas OTA
+├── ota_receiver.c/.h  # receptor C3: NVS, progreso reanudable, auto-test
+├── ota_gateway.c/.h   # gateway S3: HTTP LAN -> ESP-NOW, ACK/NACK
 ├── secrets.h       # CLAVES REALES - ignorado por git
 └── secrets_dev.h   # claves públicas de desarrollo (fallback CI)
 ```
@@ -180,8 +196,20 @@ el último tag, política `0.x` (sin `1.0.0` hasta estabilizar en hardware).
 El release se calcula en *Actions → Release* con `dry_run=true` por defecto;
 solo si hay commits publicables se crea commit `chore(release)`, tag y Release.
 
+Para iniciar una OTA desde la consola del S3 (con `neko-cli ota serve` activo
+en la LAN):
+
+```
+ota http://<IP_LAN>:18080 [tinaco|bomba|cisterna]
+```
+
+El build `prod` (claves privadas) se ejecuta una sola vez vía *Actions → Run
+workflow → CI* con `require_prod=true` cuando estén configurados los 7 Secrets.
+Mientras falte alguno, los artefactos se compilan con claves públicas `dev`.
+
 ```bash
 python3 -m unittest discover -s tests -q   # validación ligera, sin ESP-IDF
+bash tests/run_protocol_ota_host.sh        # test C host con vectores dorados
 ```
 
 ### Licencia
