@@ -44,6 +44,12 @@ class WorkflowContractTests(unittest.TestCase):
         build = self._read(".github/workflows/build.yml")
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", build)
 
+    def test_release_token_can_dispatch_build_workflow(self):
+        # GITHUB_TOKEN necesita actions:write para workflow_dispatch; sin el,
+        # el dispatch del build del tag falla con HTTP 403 (run 52141993332).
+        release = self._read(".github/workflows/release.yml")
+        self.assertIn("actions: write", release)
+
 
 if __name__ == "__main__":
     unittest.main()
