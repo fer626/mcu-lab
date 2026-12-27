@@ -57,5 +57,7 @@ jobs:
           if [ "$(jq -r .released "$plan")" = "true" ]; then
             version="$(jq -r .new_version "$plan")"
             git push origin HEAD --follow-tags
-            gh release create "v$version" --title "v$version" --generate-notes
+            gh release view "v$version" >/dev/null 2>&1 || gh release create "v$version" --title "v$version" --generate-notes
+            # El commit de release lleva [skip ci]: se dispara el build del tag explicitamente
+            gh workflow run build.yml --ref "v$version"
           fi

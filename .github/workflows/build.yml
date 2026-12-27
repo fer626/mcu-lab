@@ -80,7 +80,7 @@ jobs:
           cp build/app.bin "out-$key/app.bin"
           cp build/bootloader/bootloader.bin "out-$key/bootloader.bin"
           cp build/partition_table/partition-table.bin "out-$key/partition-table.bin"
-          cp build/merged-flash.bin "out-$key/merged-binary.bin"
+          cp build/merged-binary.bin "out-$key/merged-binary.bin"
           ls -l "out-$key"
 
       - name: Upload (${{ matrix.key }})
