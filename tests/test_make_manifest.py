@@ -64,7 +64,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual({t["chip"] for t in manifest["targets"]}, {"esp32s3", "esp32c3"})
         for t in manifest["targets"]:
             self.assertTrue(t["ota_capable"])
-            self.assertEqual(t["partition_table"], "partitions_ota.csv")
+            # El contrato F6 exige un archivo dentro de fw/<dir>/ con ota_0/ota_1/otadata
+            self.assertEqual(t["partition_table"], "partition-table.bin")
             fs = self.files[t["dir"]]
             for key, name in (("merged", "merged-binary.bin"), ("app", "app.bin"),
                               ("bootloader", "bootloader.bin"), ("partition_table", "partition-table.bin")):
