@@ -44,6 +44,19 @@ class WorkflowContractTests(unittest.TestCase):
         build = self._read(".github/workflows/build.yml")
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", build)
 
+    def test_main_component_requires_all_used_idf_components(self):
+        # Regresion del build v0.3.0 (run 52142280220): al declarar REQUIRES,
+        # main pierde la dependencia implicita de todos los componentes y
+        # faltaban console/driver/esp_wifi/... (esp_console.h, i2c_master.h).
+        with open(os.path.join(ROOT, "main", "CMakeLists.txt"), encoding="utf-8") as f:
+            cmake = f.read()
+        required = ["console", "driver", "esp_wifi", "esp_netif", "esp_event",
+                    "esp_timer", "nvs_flash", "app_update", "esp_partition",
+                    "spi_flash", "mbedtls", "esp_http_client", "json"]
+        for comp in required:
+            self.assertRegex(cmake, r"\b%s\b" % comp,
+                             "falta REQUIRES %s en main/CMakeLists.txt" % comp)
+
     def test_release_token_can_dispatch_build_workflow(self):
         # GITHUB_TOKEN necesita actions:write para workflow_dispatch; sin el,
         # el dispatch del build del tag falla con HTTP 403 (run 52141993332).
