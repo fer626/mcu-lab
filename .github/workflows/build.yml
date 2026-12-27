@@ -133,6 +133,7 @@ jobs:
             --version "$version" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" \
             --profile "$profile" --min-cli-version 0.4.0
           (cd fw && sha256sum -c SHA256SUMS)
+          tar -czf "fw-v${version}.tar.gz" -C fw .
 
       - name: Upload manifest
         uses: actions/upload-artifact@v4
@@ -142,6 +143,7 @@ jobs:
           path: |
             fw/manifest.json
             fw/SHA256SUMS
+            fw-v*.tar.gz
 
       - name: Adjuntar artefactos al Release (solo tags v*)
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.attach_to_tag != '')
@@ -157,4 +159,6 @@ jobs:
             sleep 5
           done
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --generate-notes
-          gh release upload "$tag" --clobber fw/out-a/* fw/out-b/* fw/manifest.json fw/SHA256SUMS
+          version="$(cat VERSION)"
+          # Un paquete con el layout fw/ evita colisiones de nombres entre out-a y out-b
+          gh release upload "$tag" --clobber "fw-v${version}.tar.gz" fw/manifest.json fw/SHA256SUMS
