@@ -27,6 +27,17 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('gh release upload "$tag" --clobber "fw-v${version}.tar.gz"', build)
         self.assertNotIn("gh release upload \"$tag\" --clobber fw/out-a/*", build)
 
+    def test_host_protocol_tests_run_in_ci(self):
+        build = self._read(".github/workflows/build.yml")
+        self.assertIn("python3 -m unittest discover -s tests -q", build)
+        self.assertIn("bash tests/run_protocol_ota_host.sh", build)
+
+    def test_require_prod_guard_fails_when_secrets_missing(self):
+        build = self._read(".github/workflows/build.yml")
+        self.assertIn("require_prod:", build)
+        self.assertIn("REQUIRE_PROD: ${{ inputs.require_prod }}", build)
+        self.assertIn("require_prod", build[build.index("Missing secrets") - 200:build.index("Missing secrets") + 300])
+
     def test_release_triggers_tag_build_despite_skip_ci(self):
         release = self._read(".github/workflows/release.yml")
         self.assertIn('gh workflow run build.yml --ref "v$version"', release)
