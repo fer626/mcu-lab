@@ -10,6 +10,7 @@
 #if CONFIG_IDF_TARGET_ESP32S3
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "driver/i2c_master.h"
@@ -254,6 +255,42 @@ void ssd1306_draw_text(int x, int y, const char *text)
         s_buf[page * OLED_WIDTH + x + FONT_W] = 0x00;
         x += FONT_W + 1;
     }
+}
+
+void ssd1306_progress(int percent, const char *label)
+{
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+
+    ssd1306_clear();
+    ssd1306_draw_text(0, 0, label != NULL ? label : "OTA");
+
+    /* Barra: pagina 3 (y=24..31), borde de 1 px y relleno proporcional. */
+    const int top = 24, bottom = 31, left = 0, right = OLED_WIDTH - 1;
+    for (int y = top; y <= bottom; y++) {
+        int page = y / 8;
+        uint8_t mask = (uint8_t)(1u << (y % 8));
+        s_buf[page * OLED_WIDTH + left] |= mask;
+        s_buf[page * OLED_WIDTH + right] |= mask;
+    }
+    for (int x = left; x <= right; x++) {
+        s_buf[(top / 8) * OLED_WIDTH + x] |= 0x01;
+        s_buf[(bottom / 8) * OLED_WIDTH + x] |= 0x80;
+    }
+
+    int inner = OLED_WIDTH - 2;
+    int filled = (inner * percent) / 100;
+    for (int x = 1; x < 1 + filled; x++) {
+        for (int y = top + 1; y < bottom; y++) {
+            int page = y / 8;
+            s_buf[page * OLED_WIDTH + x] |= (uint8_t)(1u << (y % 8));
+        }
+    }
+
+    char pct[24];
+    snprintf(pct, sizeof(pct), "OTA %d%%", percent);
+    ssd1306_draw_text(0, 40, pct);
+    ssd1306_flush();
 }
 
 void ssd1306_flush(void)

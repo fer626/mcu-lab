@@ -40,7 +40,11 @@
 
 #include "board.h"
 #include "crypto.h"
+#include "ota_crypto.h"
+#include "ota_gateway.h"
+#include "ota_receiver.h"
 #include "protocol.h"
+#include "protocol_ota.h"
 #include "ssd1306.h"
 
 #if __has_include("secrets.h")
@@ -51,13 +55,19 @@
 #define USING_DEV_KEYS 1
 #endif
 
-#define RX_QUEUE_LEN   4
+#define RX_QUEUE_LEN   16   /* holgura para streaming OTA por ESP-NOW */
 #define NEKO_NAME_LEN  24
 
 #define MSG_HELLO      1
 #define MSG_REPLY      2
 
 static const char *TAG = "app";
+
+static bool is_ota_rx_type(uint8_t t)
+{
+    return t == OTA_T_BEGIN || t == OTA_T_CHUNK || t == OTA_T_END ||
+           t == OTA_T_ACK || t == OTA_T_NACK || t == OTA_T_STATUS;
+}
 
 typedef struct {
     uint8_t src[6];
@@ -180,6 +190,7 @@ static void wifi_init(void)
 typedef struct {
     bool     used;
     uint8_t  mac[6];
+    uint8_t  device_id;
     char     name[NEKO_NAME_LEN];
     char     text[NEKO_TEXT_LEN];
     int64_t  last_seen_us;
@@ -190,6 +201,8 @@ static node_entry_t s_nodes[MAX_NODES];
 static uint32_t s_last_seq[NODE_COUNT];
 static bool s_oled_ok;
 static bool s_link_encryption;
+static ota_gateway_t s_ota_gw;
+static int s_ota_last_pct = -1;
 
 static void hub_render(void);
 
@@ -263,8 +276,51 @@ static node_entry_t *hub_find_or_add(const uint8_t mac[6])
     return free_slot;
 }
 
+static void hub_progress(int percent, const char *stage, void *ctx)
+{
+    (void)ctx;
+    if (strcmp(stage, "chunk") == 0 && percent == s_ota_last_pct) {
+        return;   /* no saturar el I2C: solo redibujar al cambiar el % */
+    }
+    s_ota_last_pct = percent;
+    if (s_oled_ok) {
+        ssd1306_progress(percent, stage);
+    }
+    if (strcmp(stage, "done") == 0 || strcmp(stage, "rollback") == 0) {
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        s_ota_last_pct = -1;
+        hub_render();
+    }
+}
+
+static esp_err_t hub_ota_send(const uint8_t *frame, size_t len, void *ctx)
+{
+    (void)ctx;
+    /* En modo prueba (sin MACs registradas) el broadcast alcanza al C3;
+     * con LMK activo se usa la MAC conocida del rol destino. */
+    const uint8_t *mac = s_broadcast;
+    if (s_link_encryption) {
+        for (int i = 0; i < MAX_NODES; i++) {
+            if (s_nodes[i].used && s_nodes[i].device_id == s_ota_gw.target_id) {
+                mac = s_nodes[i].mac;
+                break;
+            }
+        }
+    }
+    if (!hub_ensure_peer(mac, s_ota_gw.target_id)) {
+        return ESP_FAIL;
+    }
+    return esp_now_send(mac, frame, len);
+}
+
 static void hub_handle_rx(const rx_packet_t *pkt)
 {
+    if (pkt->len >= OTA_HDR_LEN && pkt->data[0] == OTA_MAGIC &&
+        is_ota_rx_type(pkt->data[1])) {
+        ota_gateway_on_frame(&s_ota_gw, pkt->data, (size_t)pkt->len);
+        return;
+    }
+
     secure_msg_t m;
     if (pkt->len != (int)sizeof(m)) {
         ESP_LOGW(TAG, "RX <- " MACSTR ": bad length %d (want %u)",
@@ -319,12 +375,15 @@ static void hub_handle_rx(const rx_packet_t *pkt)
     plain.text[NEKO_TEXT_LEN - 1] = '\0';
     copy_str(e->name, sizeof(e->name), plain.name);
     copy_str(e->text, sizeof(e->text), plain.text);
+    e->device_id = m.src;
     e->last_seen_us = esp_timer_get_time();
 
     ESP_LOGI(TAG, "AUTH OK <- %s (" MACSTR ") seq=%u: \"%s\"",
              e->name, MAC2STR(pkt->src), (unsigned)m.seq, e->text);
 
-    hub_render();
+    if (!ota_gateway_busy(&s_ota_gw)) {
+        hub_render();
+    }
 }
 
 static void hub_render(void)
@@ -374,6 +433,57 @@ static void hub_broadcast(const char *msg)
     }
 }
 
+static int cmd_ota_hub(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("uso: ota http://<IP_LAN>:18080 [tinaco|bomba|cisterna]\n");
+        return 1;
+    }
+    if (strncmp(argv[1], "http://", 7) != 0) {
+        printf("ota: solo se permite http:// en LAN\n");
+        return 1;
+    }
+    uint8_t target = NODE_TINACO;
+    if (argc >= 3) {
+        if (strcmp(argv[2], "tinaco") == 0)       target = NODE_TINACO;
+        else if (strcmp(argv[2], "bomba") == 0)   target = NODE_BOMBA;
+        else if (strcmp(argv[2], "cisterna") == 0) target = NODE_CISTERNA;
+        else { printf("ota: rol desconocido %s\n", argv[2]); return 1; }
+    }
+    ota_gateway_set_target(&s_ota_gw, target, key_for_node(target));
+    if (ota_gateway_start(&s_ota_gw, argv[1]) != ESP_OK) {
+        printf("ota: transferencia fallida (revisa logs)\n");
+        return 1;
+    }
+    printf("ota: transferencia confirmada\n");
+    return 0;
+}
+
+static void hub_repl_start(void)
+{
+    esp_console_repl_t *repl = NULL;
+    esp_console_repl_config_t repl_cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    repl_cfg.prompt = "s3> ";
+    repl_cfg.max_cmdline_length = 192;
+
+#if CONFIG_ESP_CONSOLE_USB_CDC
+    esp_console_dev_usb_cdc_config_t dev_cfg = ESP_CONSOLE_DEV_CDC_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_console_new_repl_usb_cdc(&dev_cfg, &repl_cfg, &repl));
+#else
+    esp_console_dev_uart_config_t dev_cfg = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_console_new_repl_uart(&dev_cfg, &repl_cfg, &repl));
+#endif
+
+    const esp_console_cmd_t ota_cmd = {
+        .command = "ota",
+        .help = "Push OTA from LAN HTTP server to a C3 node: ota <url> [role]",
+        .hint = "<url> [tinaco|bomba|cisterna]",
+        .func = &cmd_ota_hub,
+    };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&ota_cmd));
+    ESP_ERROR_CHECK(esp_console_start_repl(repl));
+}
+
 static void hub_task(void *arg)
 {
     (void)arg;
@@ -400,7 +510,10 @@ static void hub_task(void *arg)
 #define NODE_ROLE_ID NODE_TINACO   /* modo prueba: un solo C3 con clave de tinaco */
 
 static char s_name[NEKO_NAME_LEN];
+static char s_role[16] = "tinaco";
+static uint8_t s_device_id = NODE_TINACO;
 static uint32_t s_seq;
+static ota_receiver_t s_ota_rx;
 
 static void node_name_from_mac(char *out, size_t n)
 {
@@ -412,29 +525,29 @@ static void node_name_from_mac(char *out, size_t n)
 static void node_name_load(void)
 {
     nvs_handle_t h;
-    size_t len = sizeof(s_name);
-
     if (nvs_open("node", NVS_READONLY, &h) == ESP_OK) {
+        size_t len = sizeof(s_name);
         if (nvs_get_str(h, "name", s_name, &len) != ESP_OK || s_name[0] == '\0') {
             node_name_from_mac(s_name, sizeof(s_name));
         }
+        len = sizeof(s_role);
+        if (nvs_get_str(h, "role", s_role, &len) != ESP_OK || s_role[0] == '\0') {
+            copy_str(s_role, sizeof(s_role), "tinaco");
+        }
+        uint32_t id = NODE_TINACO;
+        if (nvs_get_u32(h, "device_id", &id) == ESP_OK && id < NODE_COUNT) {
+            s_device_id = (uint8_t)id;
+        }
+        s_seq = 0;
+        nvs_get_u32(h, "seq", &s_seq);
         nvs_close(h);
     } else {
         node_name_from_mac(s_name, sizeof(s_name));
+        s_seq = 0;
     }
 
-    s_seq = 0;
-    if (nvs_open("node", NVS_READONLY, &h) == ESP_OK) {
-        uint32_t stored = 0;
-        size_t slen = sizeof(stored);
-        if (nvs_get_u32(h, "seq", &stored) == ESP_OK && slen == sizeof(stored)) {
-            s_seq = stored;
-        }
-        nvs_close(h);
-    }
-
-    ESP_LOGI(TAG, "node name: %s | role=%u | seq=%u", s_name, NODE_ROLE_ID,
-             (unsigned)s_seq);
+    ESP_LOGI(TAG, "node name: %s | id=%u role=%s | seq=%u",
+             s_name, s_device_id, s_role, (unsigned)s_seq);
 }
 
 static void node_seq_save(void)
@@ -503,6 +616,36 @@ static int cmd_name(int argc, char **argv)
     return 0;
 }
 
+/* Tras un rollback del bootloader, avisa al hub para que lo muestre en OLED. */
+static void node_report_rollback(void)
+{
+    ota_hdr_t h;
+    memset(&h, 0, sizeof(h));
+    h.type = OTA_T_STATUS;
+    h.proto_ver = OTA_PROTOCOL_VERSION;
+    h.flags = 1;
+    h.seq = ++s_seq;
+    h.target_ids = OTA_ROLE_BIT(NODE_HUB);
+    h.status = OTA_ST_ROLLBACK;
+
+    uint8_t frame[OTA_MAX_FRAME];
+    size_t len = 0;
+    const uint8_t *key = key_for_node(s_device_id);
+    if (key != NULL &&
+        ota_frame_seal(key, s_device_id, h.seq, &h, NULL, 0, frame, &len) == ESP_OK) {
+        node_seq_save();
+        esp_now_send(s_broadcast, frame, len);
+        ESP_LOGW(TAG, "OTA_STATUS(ROLLBACK_DETECTED) enviado al hub");
+    }
+}
+
+static int cmd_id(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    printf("device_id=%u role=%s name=%s\n", s_device_id, s_role, s_name);
+    return 0;
+}
+
 static void node_repl_start(void)
 {
     esp_console_repl_t *repl = NULL;
@@ -532,6 +675,13 @@ static void node_repl_start(void)
         .func = &cmd_name,
     };
     ESP_ERROR_CHECK(esp_console_cmd_register(&name_cmd));
+
+    const esp_console_cmd_t id_cmd = {
+        .command = "id",
+        .help = "Show persisted device_id, role and name",
+        .func = &cmd_id,
+    };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&id_cmd));
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
 }
 
@@ -571,10 +721,24 @@ static void node_task(void *arg)
 {
     (void)arg;
     rx_packet_t pkt;
-    const uint8_t *key = key_for_node(NODE_ROLE_ID);
+    const uint8_t *key = key_for_node(s_device_id);
 
     while (1) {
         if (xQueueReceive(s_rx_queue, &pkt, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+
+        /* Tramas OTA v2 (cabecera 'N' + tipo >= 3): las decide protocol_ota.c. */
+        if (pkt.len >= OTA_HDR_LEN && pkt.data[0] == OTA_MAGIC &&
+            is_ota_rx_type(pkt.data[1])) {
+            uint8_t ack[OTA_MAX_FRAME];
+            size_t ack_len = 0;
+            if (ota_receiver_handle(&s_ota_rx, pkt.data, (size_t)pkt.len,
+                                    key, &s_seq, ack, &ack_len) == ESP_OK &&
+                ack_len > 0 && node_add_peer(pkt.src)) {
+                node_seq_save();
+                esp_now_send(pkt.src, ack, ack_len);
+            }
             continue;
         }
 
@@ -596,20 +760,14 @@ static void node_task(void *arg)
         memset(&plain, 0, sizeof(plain));
         copy_str(plain.name, sizeof(plain.name), s_name);
 
-        const char suffix[] = " mundo";
-        size_t tlen = strlen(text);
-        if (tlen > sizeof(plain.text) - sizeof(suffix)) {
-            tlen = sizeof(plain.text) - sizeof(suffix);
-        }
-        memcpy(plain.text, text, tlen);
-        memcpy(plain.text + tlen, suffix, sizeof(suffix));
+        copy_str(plain.text, sizeof(plain.text), "Hola mundo, Neko");
 
         secure_msg_t reply;
         s_seq++;
         /* Se cifra la estructura completa (name + text + relleno), no solo la
          * longitud del texto: plain_t empieza por name[24], asi que un len
          * corto cifraba el prefijo del nombre y dejaba el mensaje fuera. */
-        if (crypto_seal(key, NODE_ROLE_ID, s_seq, &plain, sizeof(plain), &reply) != ESP_OK) {
+        if (crypto_seal(key, s_device_id, s_seq, &plain, sizeof(plain), &reply) != ESP_OK) {
             ESP_LOGE(TAG, "crypto_seal failed");
             s_seq--;
             continue;
@@ -686,9 +844,19 @@ void app_main(void)
                  OLED_SDA_GPIO, OLED_SCL_GPIO);
     }
     hub_render();
+    ESP_ERROR_CHECK(ota_gateway_init(&s_ota_gw, NODE_TINACO,
+                                     key_for_node(NODE_TINACO),
+                                     hub_progress, NULL,
+                                     hub_ota_send, NULL));
     xTaskCreate(hub_task, "hub", 4096, NULL, 5, NULL);
+    hub_repl_start();
 #elif CONFIG_IDF_TARGET_ESP32C3
     node_name_load();
+    ota_receiver_init(&s_ota_rx, s_device_id, s_role);
+    ota_receiver_boot_check(&s_ota_rx);
+    if (s_ota_rx.rollback_detected) {
+        node_report_rollback();
+    }
     xTaskCreate(node_task, "node", 4096, NULL, 5, NULL);
     node_repl_start();
 #endif

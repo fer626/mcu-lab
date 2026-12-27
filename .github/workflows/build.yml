@@ -10,6 +10,11 @@ on:
         description: 'Adjuntar artefactos a este tag Release (opcional)'
         required: false
         default: ''
+      require_prod:
+        description: 'Fallar si faltan los 7 Secrets (build prod, una sola vez)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -29,9 +34,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Host tests (protocolo OTA v2, sin hardware)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -q
+          bash tests/run_protocol_ota_host.sh
+
       - name: Inject real keys from GitHub Secrets (if configured)
         shell: bash
         env:
+          REQUIRE_PROD: ${{ inputs.require_prod }}
           ESPNOW_PMK: ${{ secrets.ESPNOW_PMK }}
           K_TINACO: ${{ secrets.K_TINACO }}
           K_CISTERNA: ${{ secrets.K_CISTERNA }}
@@ -45,6 +58,8 @@ jobs:
           names = ["ESPNOW_PMK", "K_TINACO", "K_CISTERNA", "K_BOMBA",
                    "LMK_TINACO", "LMK_CISTERNA", "LMK_BOMBA"]
           missing = [n for n in names if not os.environ.get(n)]
+          if missing and os.environ.get("REQUIRE_PROD") == "true":
+              raise SystemExit("require_prod: faltan Secrets: " + ", ".join(missing))
           if missing:
               print("::warning::Missing secrets: " + ", ".join(missing) +
                     ". Building with PUBLIC dev keys (not private).")

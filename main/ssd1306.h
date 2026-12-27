@@ -19,5 +19,8 @@ void ssd1306_clear(void);
 /* Draw NUL-terminated ASCII text. `y` must be a multiple of 8. */
 void ssd1306_draw_text(int x, int y, const char *text);
 
+/* Progress bar (0..100, or -1 for rollback) shown during OTA transfers. */
+void ssd1306_progress(int percent, const char *label);
+
 /* Push the local frame buffer to the panel. */
 void ssd1306_flush(void);
