@@ -15,6 +15,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("cp build/merged-binary.bin", build)
         self.assertNotIn("cp build/merged-flash.bin", build)
 
+    def test_build_allows_reattaching_artifacts_to_existing_tag(self):
+        build = self._read(".github/workflows/build.yml")
+        self.assertIn("attach_to_tag:", build)
+        self.assertIn("ATTACH_TAG: ${{ inputs.attach_to_tag }}", build)
+        self.assertIn("github.event_name == 'workflow_dispatch'", build)
+
     def test_release_triggers_tag_build_despite_skip_ci(self):
         release = self._read(".github/workflows/release.yml")
         self.assertIn('gh workflow run build.yml --ref "v$version"', release)
