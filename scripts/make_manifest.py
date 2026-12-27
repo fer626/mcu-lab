@@ -68,7 +68,7 @@ def build_manifest(out_dir, partitions, version, commit, run, profile, min_cli_v
             "dir": d,
             "role_default": role,
             "ota_capable": True,
-            "partition_table": Path(partitions).name,
+            "partition_table": files["partition_table"],
             "files": files,
             "sha256": hashes,
         })
