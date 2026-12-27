@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # necesario para disparar build.yml del tag (workflow_dispatch)
 
 jobs:
   version:
