@@ -164,6 +164,26 @@ main/
 └── secrets_dev.h   # claves públicas de desarrollo (fallback CI)
 ```
 
+### OTA y releases (contrato F6)
+
+Este firmware usa `partitions_ota.csv` (`nvs, otadata, phy_init, ota_0, ota_1`)
+con rollback del bootloader habilitado; NVS se conserva entre actualizaciones.
+
+El CI publica para cada tag `vX.Y.Z` los artefactos `out-a` (S3) y `out-b` (C3)
+con `app.bin`, `bootloader.bin`, `partition-table.bin`, `merged-binary.bin`,
+además de `manifest.json` v1 (con `min_cli_version`) y `SHA256SUMS`.
+`scripts/make_manifest.py` genera el manifiesto verificando hashes y que la
+tabla de particiones incluya `ota_0`, `ota_1` y `otadata`.
+
+Versionado independiente del CLI (`esp32-station`): Conventional Commits desde
+el último tag, política `0.x` (sin `1.0.0` hasta estabilizar en hardware).
+El release se calcula en *Actions → Release* con `dry_run=true` por defecto;
+solo si hay commits publicables se crea commit `chore(release)`, tag y Release.
+
+```bash
+python3 -m unittest discover -s tests -q   # validación ligera, sin ESP-IDF
+```
+
 ### Licencia
 
 MIT. Ver [LICENSE](LICENSE).
