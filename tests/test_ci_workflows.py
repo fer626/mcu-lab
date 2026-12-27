@@ -21,6 +21,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("ATTACH_TAG: ${{ inputs.attach_to_tag }}", build)
         self.assertIn("github.event_name == 'workflow_dispatch'", build)
 
+    def test_release_assets_use_collision_free_bundle(self):
+        build = self._read(".github/workflows/build.yml")
+        self.assertIn('tar -czf "fw-v${version}.tar.gz" -C fw .', build)
+        self.assertIn('gh release upload "$tag" --clobber "fw-v${version}.tar.gz"', build)
+        self.assertNotIn("gh release upload \"$tag\" --clobber fw/out-a/*", build)
+
     def test_release_triggers_tag_build_despite_skip_ci(self):
         release = self._read(".github/workflows/release.yml")
         self.assertIn('gh workflow run build.yml --ref "v$version"', release)
