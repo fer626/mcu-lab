@@ -16,3 +16,8 @@ dependencies.lock
 
 # Encryption keys and node MACs (nunca subir)
 main/secrets.h
+
+# Artefactos descargados localmente (nunca subir)
+artifacts/
+__pycache__/
+*.pyc

@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Componente a versionar
+        required: true
+        default: firmware
+        type: choice
+        options: [station, firmware]
+      dry_run:
+        description: Solo calcular el bump; sin commit, tag ni release
+        required: true
+        default: true
+        type: boolean
+      force:
+        description: Override explicito (major promociona a 1.0.0 en pre-1.0)
+        required: false
+        default: none
+        type: choice
+        options: [none, patch, minor, major]
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout con historial y tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Calcular (y aplicar solo si dry_run=false)
+        shell: bash
+        env:
+          COMPONENT: ${{ inputs.component }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=(--component "$COMPONENT" --force "$FORCE" --json)
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          else
+            args+=(--apply)
+          fi
+          # Fuera del repo: el plan no debe ensuciar el working tree antes de --apply
+          plan="${RUNNER_TEMP:-/tmp}/release-plan.json"
+          python3 scripts/release.py "${args[@]}" > "$plan"
+          cat "$plan"
+          if [ "$(jq -r .released "$plan")" = "true" ]; then
+            version="$(jq -r .new_version "$plan")"
+            git push origin HEAD --follow-tags
+            gh release create "v$version" --title "v$version" --generate-notes
+          fi
