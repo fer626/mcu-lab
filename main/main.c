@@ -100,6 +100,7 @@ static const uint8_t *key_for_node(uint8_t id)
     }
 }
 
+#if CONFIG_IDF_TARGET_ESP32S3
 static const uint8_t *lmk_for_node(uint8_t id)
 {
     switch (id) {
@@ -117,6 +118,7 @@ static bool mac_is_zero(const uint8_t mac[6])
     }
     return true;
 }
+#endif
 
 static void nvs_init(void)
 {
@@ -181,6 +183,9 @@ static void wifi_init(void)
     ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(TX_POWER_QDBM));
 }
 
+/* Compartida por hub y nodo (p. ej. OTA_STATUS de rollback). */
+static const uint8_t s_broadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+
 #if CONFIG_IDF_TARGET_ESP32S3
 /* ------------------------------- hub ------------------------------------ */
 
@@ -196,7 +201,6 @@ typedef struct {
     int64_t  last_seen_us;
 } node_entry_t;
 
-static const uint8_t s_broadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 static node_entry_t s_nodes[MAX_NODES];
 static uint32_t s_last_seq[NODE_COUNT];
 static bool s_oled_ok;
