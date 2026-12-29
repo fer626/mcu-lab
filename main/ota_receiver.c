@@ -296,9 +296,11 @@ esp_err_t ota_receiver_handle(ota_receiver_t *r, const uint8_t *frame, size_t le
         if (status == OTA_ST_OK) {
             const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
             esp_ota_handle_t ota_handle = 0;
-            /* size=0: no borra la particion ya escrita por esp_partition_write. */
+            /* esp_ota_begin(part, 0, ...) BORRA la particion entera en
+             * ESP-IDF 5.5; esp_ota_resume conserva la imagen ya escrita por
+             * esp_partition_write y permite validarla con esp_ota_end. */
             if (part == NULL ||
-                esp_ota_begin(part, 0, &ota_handle) != ESP_OK ||
+                esp_ota_resume(part, 0, r->st.total_len, &ota_handle) != ESP_OK ||
                 esp_ota_end(ota_handle) != ESP_OK ||
                 esp_ota_set_boot_partition(part) != ESP_OK) {
                 ESP_LOGE(TAG, "commit OTA fallido");
