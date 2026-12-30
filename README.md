@@ -16,8 +16,8 @@ message passes an AES-128-GCM tag check and a sequence-number check.
 - S3 hub: broadcasts a public `hola` every 30 s (trigger only, no secret) and
   renders on the OLED the name + message of each node that answers **with a
   valid tag**.
-- C3 node: replies `"Hola mundo, Neko"` encrypted with its role key (the test
-  node uses the `TINACO` key), with `src`, `dst`, `seq` and the header as AAD.
+- C3 node: replies `"Hola mundo, Neko"` encrypted with a key derived from the
+  shared seed and its own MAC, with `src`, `dst`, `seq` and the header as AAD.
 - Replay is rejected: a repeated `seq` is dropped before decryption.
 - OTA v2 over ESP-NOW: the S3 gateway streams `manifest.json` + `app.bin` from
   `neko-cli ota serve` and pushes authenticated 220-byte chunks to the C3; the
@@ -29,25 +29,26 @@ message passes an AES-128-GCM tag check and a sequence-number check.
 
 | Layer | Mechanism | State in this demo |
 |-------|-----------|--------------------|
-| Link | ESP-NOW PMK + per-peer LMK (AES-CCM) | Auto only when the 3 MACs are filled in `secrets.h`; otherwise off (test mode) |
 | App | AES-128-GCM, 16-byte tag, AAD over header, nonce `src+seq+random` | Always on |
+| Key derivation | `HKDF-SHA256(DEVICE_SEED, salt=MAC, info="nk/1")` → 16 bytes | Every board derives its own key from the same seed |
 | Replay | `seq` per node, stored in NVS on the C3 | Always on |
 
 The test node replies to **any hub MAC** it hears, so you do not need to know
 MAC addresses to try it. Anyone can hear the public `hola`, but nobody without
-the right key can forge a reply or read the payload.
+the seed can forge a reply or read the payload. Adding a board needs no new
+secret or MAC list: flash it with the same seed.
 
-### Keys (important)
+### Key material (important)
 
-- `main/secrets.h` is **gitignored** and holds the real keys.
-- If it is missing (e.g. in CI), `main/secrets_dev.h` is used: it has fixed,
-  **public** keys — good only to check that the build works, not for privacy.
-- To get real keys in the CI binaries, add these **GitHub repository secrets**
-  (Settings → Secrets → Actions) and re-run the workflow:
-  `ESPNOW_PMK`, `K_TINACO`, `K_CISTERNA`, `K_BOMBA`, `LMK_TINACO`,
-  `LMK_CISTERNA`, `LMK_BOMBA`. Each is 32 hex characters (`python3 -c
-  "import secrets; print(secrets.token_hex(16))"`).
-- Rotating keys means flashing every board again.
+- `main/secrets.h` is **gitignored** and holds the real seed.
+- If it is missing (e.g. in CI), `main/secrets_dev.h` is used: it has a fixed,
+  **public** seed (`00..1f`) — good only to check that the build works, not for
+  privacy.
+- To get private binaries, add **one GitHub repository secret** (Settings →
+  Secrets → Actions): `DEVICE_SEED`, **64 hex characters** = 32 random bytes
+  (`python3 -c "import secrets; print(secrets.token_hex(32))"`). CI rejects
+  anything that is not 64 hex chars and marks `profile=prod` only when valid.
+- Rotating the seed means flashing every board again.
 
 ### Wiring (OLED on the ESP32-S3)
 
@@ -67,7 +68,7 @@ Address `0x3C`. Pins, channel and power live in [`main/board.h`](main/board.h).
 1. Flash `out-a` (S3) and `out-b` (C3) from the Actions artifacts.
 2. On the S3 console you should see `AUTH OK <- c3-XXXX ...`; the OLED shows
    `c3-XXXX` / `Hola mundo, Neko`.
-3. Change one byte of `K_TINACO` in the hub and rebuild: you get `AUTH FAILED`
+3. Change one byte of `DEVICE_SEED` in the hub and rebuild: you get `AUTH FAILED`
    and the OLED stays empty.
 4. Replay an old frame: `replay seq=... (last=...)` is logged and discarded.
 5. A sniffer sees only random bytes for the reply (the `hola` is public).
@@ -81,12 +82,13 @@ main/
 ├── ssd1306.c/.h    # minimal OLED driver + 5x7 font
 ├── protocol.h      # secure message structs
 ├── crypto.c/.h     # AES-128-GCM seal/open
+├── device_key.c/.h # HKDF-SHA256 key derivation from seed + MAC
 ├── protocol_ota.c/.h  # pure C11 OTA v2 framing, CRC32, SHA-256, decisions
 ├── ota_crypto.c/.h    # AES-128-GCM seal/open for OTA frames
 ├── ota_receiver.c/.h  # C3 OTA receiver, NVS progress, auto-test
 ├── ota_gateway.c/.h   # S3 HTTP LAN -> ESP-NOW gateway, ACK/NACK resume
-├── secrets.h       # REAL KEYS - gitignored
-└── secrets_dev.h   # public dev keys (CI fallback)
+├── secrets.h       # REAL DEVICE_SEED - gitignored
+└── secrets_dev.h   # public dev seed (CI fallback)
 ```
 
 ### License
@@ -106,8 +108,8 @@ AES-128-GCM y la comprobación de secuencia.
 - Muestra info del chip y la MAC al arrancar.
 - Hub S3: difunde un `hola` público cada 30 s (solo disparador) y muestra en la
   OLED el nombre + mensaje de cada nodo que responde **con tag válido**.
-- Nodo C3: responde `"Hola mundo, Neko"` cifrado con la clave de su rol (el
-  nodo de prueba usa la clave `TINACO`), con `src`, `dst`, `seq` y la cabecera
+- Nodo C3: responde `"Hola mundo, Neko"` cifrado con una clave derivada de la
+  semilla compartida y su propia MAC, con `src`, `dst`, `seq` y la cabecera
   como AAD.
 - Los repetidos se descartan: un `seq` ya visto se ignora antes de descifrar.
 - OTA v2 por ESP-NOW: el gateway S3 descarga `manifest.json` + `app.bin` de
@@ -120,25 +122,26 @@ AES-128-GCM y la comprobación de secuencia.
 
 | Capa | Mecanismo | Estado en este demo |
 |------|-----------|---------------------|
-| Enlace | ESP-NOW PMK + LMK por par (AES-CCM) | Solo si las 3 MACs están en `secrets.h`; si no, apagado (modo prueba) |
 | App | AES-128-GCM, tag de 16 B, AAD sobre cabecera, nonce `src+seq+azar` | Siempre activo |
+| Derivación | `HKDF-SHA256(DEVICE_SEED, salt=MAC, info="nk/1")` → 16 B | Cada placa deriva su clave de la misma semilla |
 | Replay | `seq` por nodo, guardado en NVS en el C3 | Siempre activo |
 
 El nodo de prueba responde a **cualquier MAC de hub** que escuche, así que no
 necesitas saber las MACs para probarlo. Cualquiera puede oír el `hola`, pero
-sin la clave nadie puede falsificar una respuesta ni leer el contenido.
+sin la semilla nadie puede falsificar una respuesta ni leer el contenido.
+Añadir una placa no requiere nuevos secretos ni listas de MACs: se flashea con
+la misma semilla.
 
-### Claves (importante)
+### Material de clave (importante)
 
-- `main/secrets.h` está **en .gitignore** y contiene las claves reales.
-- Si falta (por ejemplo en CI), se usa `main/secrets_dev.h`: claves fijas y
-  **públicas**, solo para comprobar que compila, no para privacidad.
-- Para que los binarios de CI tengan claves reales, añade estos ** Secrets del
-  repositorio** (Settings → Secrets → Actions) y vuelve a ejecutar el workflow:
-  `ESPNOW_PMK`, `K_TINACO`, `K_CISTERNA`, `K_BOMBA`, `LMK_TINACO`,
-  `LMK_CISTERNA`, `LMK_BOMBA`. Cada uno son 32 caracteres hex (`python3 -c
-  "import secrets; print(secrets.token_hex(16))"`).
-- Rotar claves implica reflashear todas las placas.
+- `main/secrets.h` está **en .gitignore** y contiene la semilla real.
+- Si falta (por ejemplo en CI), se usa `main/secrets_dev.h`: una semilla fija y
+  **pública** (`00..1f`), solo para comprobar que compila, no para privacidad.
+- Para obtener binarios privados, añade **un único Secret del repositorio**
+  (Settings → Secrets → Actions): `DEVICE_SEED`, **64 caracteres hex** = 32 bytes
+  aleatorios (`python3 -c "import secrets; print(secrets.token_hex(32))"`). CI
+  rechaza cualquier otro valor y solo marca `profile=prod` si es válido.
+- Rotar la semilla implica reflashear todas las placas.
 
 ### Conexión (OLED en la ESP32-S3)
 
@@ -158,7 +161,7 @@ Dirección `0x3C`. Pines, canal y potencia en [`main/board.h`](main/board.h).
 1. Flashea `out-a` (S3) y `out-b` (C3) desde los artefactos de Actions.
 2. En la consola del S3 debe aparecer `AUTH OK <- c3-XXXX ...`; la OLED muestra
    `c3-XXXX` / `Hola mundo, Neko`.
-3. Cambia 1 byte de `K_TINACO` en el hub y recompila: sale `AUTH FAILED` y la
+3. Cambia 1 byte de `DEVICE_SEED` en el hub y recompila: sale `AUTH FAILED` y la
    OLED se queda vacía.
 4. Repite un paquete viejo: se registra `replay seq=... (last=...)` y se descarta.
 5. Un sniffer solo ve bytes aleatorios en la respuesta (el `hola` es público).
@@ -172,12 +175,13 @@ main/
 ├── ssd1306.c/.h    # driver OLED mínimo + fuente 5x7
 ├── protocol.h      # structs del mensaje seguro
 ├── crypto.c/.h     # AES-128-GCM seal/open
+├── device_key.c/.h # derivación HKDF-SHA256 de clave a partir de seed + MAC
 ├── protocol_ota.c/.h  # protocolo OTA v2 puro C11: framing, CRC32, SHA-256
 ├── ota_crypto.c/.h    # sello/apertura GCM de tramas OTA
 ├── ota_receiver.c/.h  # receptor C3: NVS, progreso reanudable, auto-test
 ├── ota_gateway.c/.h   # gateway S3: HTTP LAN -> ESP-NOW, ACK/NACK
-├── secrets.h       # CLAVES REALES - ignorado por git
-└── secrets_dev.h   # claves públicas de desarrollo (fallback CI)
+├── secrets.h       # DEVICE_SEED REAL - ignorado por git
+└── secrets_dev.h   # semilla pública de desarrollo (fallback CI)
 ```
 
 ### OTA y releases (contrato F6)
@@ -203,9 +207,10 @@ en la LAN):
 ota http://<IP_LAN>:18080 [tinaco|bomba|cisterna]
 ```
 
-El build `prod` (claves privadas) se ejecuta una sola vez vía *Actions → Run
-workflow → CI* con `require_prod=true` cuando estén configurados los 7 Secrets.
-Mientras falte alguno, los artefactos se compilan con claves públicas `dev`.
+El build `prod` (semilla privada) se ejecuta una sola vez vía *Actions → Run
+workflow → CI* con `require_prod=true` cuando esté configurado `DEVICE_SEED`.
+Mientras falte o sea inválido, los artefactos se compilan con la semilla pública
+`dev`.
 
 ```bash
 python3 -m unittest discover -s tests -q   # validación ligera, sin ESP-IDF
