@@ -1,18 +1,16 @@
 /*
  * app - ESP-NOW "hello/mundo" demo con mensajes AUTENTICADOS y CIFRADOS
  *
- * Capa 1 (enlace): ESP-NOW con PMK global + LMK por par cuando la MAC del peer
- *                  esta registrada en secrets.h. En modo prueba el hub acepta
- *                  cualquier MAC autenticada y el peer se registra dinamicamente.
- * Capa 2 (app):    AES-128-GCM (mbedTLS 3.x) con AAD sobre la cabecera, seq y
- *                  anti-replay. Es la que garantiza confidencialidad y que un
- *                  C3 ajeno no pueda suplantar a otro.
+ * Capa unica (app): AES-128-GCM (mbedTLS 3.x) con AAD sobre la cabecera, seq y
+ *                   anti-replay. Cada clave se deriva de una unica raiz opaca
+ *                   (DEVICE_SEED) y la MAC del dispositivo, asi que no hay
+ *                   tablas de roles ni MACs fijas en la configuracion.
  *
  * ESP32-S3 (hub)  : envia "hola" por ESP-NOW y muestra en el OLED el nombre y
- *                  mensaje de cada nodo que responde. Solo muestra mensajes
- *                  cuyo tag GCM es valido y cuyo seq es nuevo.
- * ESP32-C3 (nodo) : responde "<recibido> mundo" cifrado con su clave de rol.
- *                  El nombre por defecto es c3-XXXX y se cambia con `name`.
+ *                   mensaje de cada nodo que responde. Solo muestra mensajes
+ *                   cuyo tag GCM es valido y cuyo seq es nuevo.
+ * ESP32-C3 (nodo) : responde "<recibido> mundo" cifrado con su clave derivada.
+ *                   El nombre por defecto es c3-XXXX y se cambia con `name`.
  */
 #include <stdbool.h>
 #include <stdio.h>
@@ -40,6 +38,7 @@
 
 #include "board.h"
 #include "crypto.h"
+#include "device_key.h"
 #include "ota_crypto.h"
 #include "ota_gateway.h"
 #include "ota_receiver.h"
@@ -90,36 +89,6 @@ static void copy_str(char *dst, size_t dst_size, const char *src)
     dst[n] = '\0';
 }
 
-static const uint8_t *key_for_node(uint8_t id)
-{
-    switch (id) {
-        case NODE_TINACO:   return K_TINACO;
-        case NODE_CISTERNA: return K_CISTERNA;
-        case NODE_BOMBA:    return K_BOMBA;
-        default:            return NULL;
-    }
-}
-
-#if CONFIG_IDF_TARGET_ESP32S3
-static const uint8_t *lmk_for_node(uint8_t id)
-{
-    switch (id) {
-        case NODE_TINACO:   return LMK_TINACO;
-        case NODE_CISTERNA: return LMK_CISTERNA;
-        case NODE_BOMBA:    return LMK_BOMBA;
-        default:            return NULL;
-    }
-}
-
-static bool mac_is_zero(const uint8_t mac[6])
-{
-    for (int i = 0; i < 6; i++) {
-        if (mac[i] != 0) return false;
-    }
-    return true;
-}
-#endif
-
 static void nvs_init(void)
 {
     esp_err_t ret = nvs_flash_init();
@@ -153,9 +122,9 @@ static void log_boot_info(void)
     ESP_LOGI(TAG, "  free heap   : %u bytes", (unsigned)esp_get_free_heap_size());
     ESP_LOGI(TAG, "  crypto      : AES-128-GCM + AAD + seq (mbedTLS)");
 #if USING_DEV_KEYS
-    ESP_LOGW(TAG, "  KEYS        : DEV (inseguras) - configura GitHub Secrets");
+    ESP_LOGW(TAG, "  KEYS        : DEV (inseguras) - configura DEVICE_SEED");
 #else
-    ESP_LOGI(TAG, "  KEYS        : reales (secrets.h)");
+    ESP_LOGI(TAG, "  KEYS        : derivadas de DEVICE_SEED");
 #endif
 #if CONFIG_IDF_TARGET_ESP32S3
     ESP_LOGI(TAG, "  oled        : SSD1306 %dx%d @0x%02X (SDA=GPIO%d, SCL=GPIO%d)",
@@ -204,8 +173,8 @@ typedef struct {
 static node_entry_t s_nodes[MAX_NODES];
 static uint32_t s_last_seq[NODE_COUNT];
 static bool s_oled_ok;
-static bool s_link_encryption;
 static ota_gateway_t s_ota_gw;
+static uint8_t s_ota_target_key[16];
 static int s_ota_last_pct = -1;
 
 static void hub_render(void);
@@ -227,37 +196,6 @@ static void hub_recv_cb(const esp_now_recv_info_t *info, const uint8_t *data, in
     if (xQueueSend(s_rx_queue, &pkt, 0) != pdTRUE) {
         ESP_LOGW(TAG, "RX queue full, dropping packet");
     }
-}
-
-/* Registra al peer con su LMK para cifrar tambien la capa de enlace.
- * En modo prueba (MAC en cero) no se conoce la MAC de antemano, asi que el
- * peer se da de alta dinamicamente y la capa 2 (GCM) es la que protege. */
-static bool hub_ensure_peer(const uint8_t mac[6], uint8_t node_id)
-{
-    if (esp_now_is_peer_exist(mac)) {
-        return true;
-    }
-    if (!s_link_encryption) {
-        return true;   /* modo prueba: GCM protege el payload */
-    }
-
-    const uint8_t *lmk = lmk_for_node(node_id);
-    if (lmk == NULL) return false;
-
-    esp_now_peer_info_t peer = { 0 };
-    memcpy(peer.peer_addr, mac, 6);
-    memcpy(peer.lmk, lmk, ESP_NOW_KEY_LEN);
-    peer.channel = ESPNOW_CHANNEL;
-    peer.ifidx = WIFI_IF_STA;
-    peer.encrypt = true;
-
-    esp_err_t err = esp_now_add_peer(&peer);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "could not add peer " MACSTR ": %s",
-                 MAC2STR(mac), esp_err_to_name(err));
-        return false;
-    }
-    return true;
 }
 
 static node_entry_t *hub_find_or_add(const uint8_t mac[6])
@@ -300,21 +238,9 @@ static void hub_progress(int percent, const char *stage, void *ctx)
 static esp_err_t hub_ota_send(const uint8_t *frame, size_t len, void *ctx)
 {
     (void)ctx;
-    /* En modo prueba (sin MACs registradas) el broadcast alcanza al C3;
-     * con LMK activo se usa la MAC conocida del rol destino. */
-    const uint8_t *mac = s_broadcast;
-    if (s_link_encryption) {
-        for (int i = 0; i < MAX_NODES; i++) {
-            if (s_nodes[i].used && s_nodes[i].device_id == s_ota_gw.target_id) {
-                mac = s_nodes[i].mac;
-                break;
-            }
-        }
-    }
-    if (!hub_ensure_peer(mac, s_ota_gw.target_id)) {
-        return ESP_FAIL;
-    }
-    return esp_now_send(mac, frame, len);
+    /* Se difunde por broadcast; cada trama va sellada con la clave derivada
+     * de la MAC del destino, asi que solo ese nodo puede abrirla. */
+    return esp_now_send(s_broadcast, frame, len);
 }
 
 static void hub_handle_rx(const rx_packet_t *pkt)
@@ -343,11 +269,8 @@ static void hub_handle_rx(const rx_packet_t *pkt)
         return;
     }
 
-    const uint8_t *key = key_for_node(m.src);
-    if (key == NULL) {
-        ESP_LOGW(TAG, "RX <- " MACSTR ": no key for src %u", MAC2STR(pkt->src), m.src);
-        return;
-    }
+    uint8_t key[16];
+    device_key_derive(DEVICE_SEED, pkt->src, key);
 
     /* Anti-replay: se descarta cualquier seq ya visto para ese nodo. */
     if (m.seq <= s_last_seq[m.src]) {
@@ -364,9 +287,6 @@ static void hub_handle_rx(const rx_packet_t *pkt)
         return;   /* tag invalido: no se muestra en el OLED */
     }
 
-    if (!hub_ensure_peer(pkt->src, m.src)) {
-        return;
-    }
     s_last_seq[m.src] = m.seq;
 
     node_entry_t *e = hub_find_or_add(pkt->src);
@@ -454,7 +374,22 @@ static int cmd_ota_hub(int argc, char **argv)
         else if (strcmp(argv[2], "cisterna") == 0) target = NODE_CISTERNA;
         else { printf("ota: rol desconocido %s\n", argv[2]); return 1; }
     }
-    ota_gateway_set_target(&s_ota_gw, target, key_for_node(target));
+    /* La clave del destino se deriva de su MAC, aprendida de su ultima
+     * respuesta autenticada (no hay MACs fijas en la configuracion). */
+    const node_entry_t *dst = NULL;
+    for (int i = 0; i < MAX_NODES; i++) {
+        if (s_nodes[i].used && s_nodes[i].device_id == target) {
+            dst = &s_nodes[i];
+            break;
+        }
+    }
+    if (dst == NULL) {
+        printf("ota: aun no hay respuesta autenticada del nodo %u; espera al trigger\n",
+               (unsigned)target);
+        return 1;
+    }
+    device_key_derive(DEVICE_SEED, dst->mac, s_ota_target_key);
+    ota_gateway_set_target(&s_ota_gw, target, s_ota_target_key);
     if (ota_gateway_start(&s_ota_gw, argv[1]) != ESP_OK) {
         printf("ota: transferencia fallida (revisa logs)\n");
         return 1;
@@ -511,11 +446,12 @@ static void hub_task(void *arg)
 #elif CONFIG_IDF_TARGET_ESP32C3
 /* ------------------------------- node ----------------------------------- */
 
-#define NODE_ROLE_ID NODE_TINACO   /* modo prueba: un solo C3 con clave de tinaco */
+#define NODE_ROLE_ID NODE_TINACO   /* modo prueba: un solo C3 */
 
 static char s_name[NEKO_NAME_LEN];
 static char s_role[16] = "tinaco";
 static uint8_t s_device_id = NODE_TINACO;
+static uint8_t s_node_key[16];
 static uint32_t s_seq;
 static ota_receiver_t s_ota_rx;
 
@@ -634,9 +570,7 @@ static void node_report_rollback(void)
 
     uint8_t frame[OTA_MAX_FRAME];
     size_t len = 0;
-    const uint8_t *key = key_for_node(s_device_id);
-    if (key != NULL &&
-        ota_frame_seal(key, s_device_id, h.seq, &h, NULL, 0, frame, &len) == ESP_OK) {
+    if (ota_frame_seal(s_node_key, s_device_id, h.seq, &h, NULL, 0, frame, &len) == ESP_OK) {
         node_seq_save();
         esp_now_send(s_broadcast, frame, len);
         ESP_LOGW(TAG, "OTA_STATUS(ROLLBACK_DETECTED) enviado al hub");
@@ -710,7 +644,7 @@ static bool node_add_peer(const uint8_t mac[6])
     memcpy(peer.peer_addr, mac, sizeof(peer.peer_addr));
     peer.channel = ESPNOW_CHANNEL;
     peer.ifidx = WIFI_IF_STA;
-    peer.encrypt = false;   /* modo prueba: no conocemos la LMK del hub */
+    peer.encrypt = false;   /* el cifrado autenticado vive en la capa de aplicacion */
 
     esp_err_t err = esp_now_add_peer(&peer);
     if (err != ESP_OK) {
@@ -725,7 +659,6 @@ static void node_task(void *arg)
 {
     (void)arg;
     rx_packet_t pkt;
-    const uint8_t *key = key_for_node(s_device_id);
 
     while (1) {
         if (xQueueReceive(s_rx_queue, &pkt, portMAX_DELAY) != pdTRUE) {
@@ -738,7 +671,7 @@ static void node_task(void *arg)
             uint8_t ack[OTA_MAX_FRAME];
             size_t ack_len = 0;
             if (ota_receiver_handle(&s_ota_rx, pkt.data, (size_t)pkt.len,
-                                    key, &s_seq, ack, &ack_len) == ESP_OK &&
+                                    s_node_key, &s_seq, ack, &ack_len) == ESP_OK &&
                 ack_len > 0 && node_add_peer(pkt.src)) {
                 node_seq_save();
                 esp_now_send(pkt.src, ack, ack_len);
@@ -756,7 +689,7 @@ static void node_task(void *arg)
             ESP_LOGD(TAG, "ignore non-hello frame (%d bytes)", pkt.len);
             continue;
         }
-        if (key == NULL || !node_add_peer(pkt.src)) {
+        if (!node_add_peer(pkt.src)) {
             continue;
         }
 
@@ -771,7 +704,7 @@ static void node_task(void *arg)
         /* Se cifra la estructura completa (name + text + relleno), no solo la
          * longitud del texto: plain_t empieza por name[24], asi que un len
          * corto cifraba el prefijo del nombre y dejaba el mensaje fuera. */
-        if (crypto_seal(key, s_device_id, s_seq, &plain, sizeof(plain), &reply) != ESP_OK) {
+        if (crypto_seal(s_node_key, s_device_id, s_seq, &plain, sizeof(plain), &reply) != ESP_OK) {
             ESP_LOGE(TAG, "crypto_seal failed");
             s_seq--;
             continue;
@@ -804,22 +737,6 @@ static void espnow_init(void)
     peer.encrypt = false;
     ESP_ERROR_CHECK(esp_now_add_peer(&peer));
 
-    /* Solo se activa si las 3 MACs estan configuradas en secrets.h. */
-    s_link_encryption = !mac_is_zero(MAC_TINACO) && !mac_is_zero(MAC_CISTERNA)
-                        && !mac_is_zero(MAC_BOMBA);
-    if (s_link_encryption) {
-        ESP_ERROR_CHECK(esp_now_set_pmk(ESPNOW_PMK));
-        const uint8_t *macs[3] = { MAC_TINACO, MAC_CISTERNA, MAC_BOMBA };
-        for (uint8_t id = NODE_TINACO; id <= NODE_BOMBA; id++) {
-            if (!hub_ensure_peer(macs[id - 1], id)) {
-                ESP_LOGE(TAG, "could not pre-register node %u", id);
-            }
-        }
-        ESP_LOGI(TAG, "link-layer AES-CCM enabled for 3 known peers");
-    } else {
-        ESP_LOGW(TAG, "test mode: unknown MACs, link encryption off (GCM protects payload)");
-    }
-
     ESP_ERROR_CHECK(esp_now_register_send_cb(hub_send_cb));
     ESP_ERROR_CHECK(esp_now_register_recv_cb(hub_recv_cb));
 #elif CONFIG_IDF_TARGET_ESP32C3
@@ -849,12 +766,17 @@ void app_main(void)
     }
     hub_render();
     ESP_ERROR_CHECK(ota_gateway_init(&s_ota_gw, NODE_TINACO,
-                                     key_for_node(NODE_TINACO),
+                                     s_ota_target_key,
                                      hub_progress, NULL,
                                      hub_ota_send, NULL));
     xTaskCreate(hub_task, "hub", 4096, NULL, 5, NULL);
     hub_repl_start();
 #elif CONFIG_IDF_TARGET_ESP32C3
+    {
+        uint8_t mac[6];
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        device_key_derive(DEVICE_SEED, mac, s_node_key);
+    }
     node_name_load();
     ota_receiver_init(&s_ota_rx, s_device_id, s_role);
     ota_receiver_boot_check(&s_ota_rx);

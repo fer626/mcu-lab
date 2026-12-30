@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.c" "ssd1306.c" "crypto.c"
+idf_component_register(SRCS "main.c" "ssd1306.c" "crypto.c" "device_key.c"
                             "protocol_ota.c" "ota_crypto.c"
                             "ota_receiver.c" "ota_gateway.c"
                        INCLUDE_DIRS "."

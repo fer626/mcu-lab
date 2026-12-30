@@ -11,7 +11,7 @@ on:
         required: false
         default: ''
       require_prod:
-        description: 'Fallar si faltan los 7 Secrets (build prod, una sola vez)'
+        description: 'Fallar si falta DEVICE_SEED (build prod, una sola vez)'
         type: boolean
         required: false
         default: false
@@ -41,46 +41,30 @@ jobs:
           python3 -m unittest discover -s tests -q
           bash tests/run_protocol_ota_host.sh
 
-      - name: Inject real keys from GitHub Secrets (if configured)
+      - name: Inject real key material from GitHub Secrets (if configured)
         shell: bash
         env:
           REQUIRE_PROD: ${{ inputs.require_prod }}
-          ESPNOW_PMK: ${{ secrets.ESPNOW_PMK }}
-          K_TINACO: ${{ secrets.K_TINACO }}
-          K_CISTERNA: ${{ secrets.K_CISTERNA }}
-          K_BOMBA: ${{ secrets.K_BOMBA }}
-          LMK_TINACO: ${{ secrets.LMK_TINACO }}
-          LMK_CISTERNA: ${{ secrets.LMK_CISTERNA }}
-          LMK_BOMBA: ${{ secrets.LMK_BOMBA }}
+          DEVICE_SEED: ${{ secrets.DEVICE_SEED }}
         run: |
           python3 - <<'PY'
-          import os
-          names = ["ESPNOW_PMK", "K_TINACO", "K_CISTERNA", "K_BOMBA",
-                   "LMK_TINACO", "LMK_CISTERNA", "LMK_BOMBA"]
-          missing = [n for n in names if not os.environ.get(n)]
-          if missing and os.environ.get("REQUIRE_PROD") == "true":
-              raise SystemExit("require_prod: faltan Secrets: " + ", ".join(missing))
-          if missing:
-              print("::warning::Missing secrets: " + ", ".join(missing) +
-                    ". Building with PUBLIC dev keys (not private).")
+          import os, re
+          seed = os.environ.get("DEVICE_SEED", "").strip()
+          valid = re.fullmatch(r"^[0-9a-fA-F]{64}$", seed) is not None
+          if os.environ.get("REQUIRE_PROD") == "true" and not valid:
+              raise SystemExit("require_prod: falta DEVICE_SEED (64 hex = 32 bytes)")
+          if not valid:
+              print("::warning::Missing secrets: DEVICE_SEED. "
+                    "Building with PUBLIC dev seed (not private).")
           else:
-              def arr(v):
-                  v = v.replace(" ", "").replace(":", "")
-                  if len(v) != 32:
-                      raise SystemExit("secret must be 32 hex chars")
-                  return "{ " + ", ".join("0x" + v[i:i+2]
-                                          for i in range(0, 32, 2)) + " }"
+              seed = seed.lower()
+              arr = "{ " + ", ".join("0x" + seed[i:i+2].upper()
+                                     for i in range(0, 64, 2)) + " }"
               lines = ["/* Generated at build time from GitHub Secrets. */",
-                       "#pragma once", "#include <stdint.h>", ""]
-              for n in names:
-                  lines.append("static const uint8_t %s[16] = %s;" %
-                               (n, arr(os.environ[n])))
-              lines += ["", "/* MACs: unknown in test mode; fill for link-layer AES-CCM. */",
-                        "static const uint8_t MAC_TINACO[6] = {0,0,0,0,0,0};",
-                        "static const uint8_t MAC_CISTERNA[6] = {0,0,0,0,0,0};",
-                        "static const uint8_t MAC_BOMBA[6] = {0,0,0,0,0,0};"]
-              open("main/secrets.h", "w").write("\n".join(lines) + "\n")
-              print("::notice::Real keys injected into main/secrets.h")
+                       "#pragma once", "#include <stdint.h>", "",
+                       "static const uint8_t DEVICE_SEED[32] = %s;" % arr, ""]
+              open("main/secrets.h", "w").write("\n".join(lines))
+              print("::notice::Real key material injected into main/secrets.h")
           PY
 
       - name: Build (${{ matrix.key }})
@@ -125,19 +109,11 @@ jobs:
       - name: Generar manifest.json v1 y SHA256SUMS
         shell: bash
         env:
-          ESPNOW_PMK: ${{ secrets.ESPNOW_PMK }}
-          K_TINACO: ${{ secrets.K_TINACO }}
-          K_CISTERNA: ${{ secrets.K_CISTERNA }}
-          K_BOMBA: ${{ secrets.K_BOMBA }}
-          LMK_TINACO: ${{ secrets.LMK_TINACO }}
-          LMK_CISTERNA: ${{ secrets.LMK_CISTERNA }}
-          LMK_BOMBA: ${{ secrets.LMK_BOMBA }}
+          DEVICE_SEED: ${{ secrets.DEVICE_SEED }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -n "${ESPNOW_PMK:-}" ] && [ -n "${K_TINACO:-}" ] && [ -n "${K_CISTERNA:-}" ] \
-             && [ -n "${K_BOMBA:-}" ] && [ -n "${LMK_TINACO:-}" ] && [ -n "${LMK_CISTERNA:-}" ] \
-             && [ -n "${LMK_BOMBA:-}" ]; then
+          if printf '%s\n' "${DEVICE_SEED:-}" | grep -Eq '^[0-9a-fA-F]{64}$'; then
             profile=prod
           else
             profile=dev
