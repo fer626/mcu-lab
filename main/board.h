@@ -23,9 +23,10 @@
 
 /* ---- Radio tunables (heat vs. range) ---- */
 #define ESPNOW_CHANNEL   1
-/* Test bench: 10 s keeps the C3 cool. For the roof tinaco use 1 s / 250 ms
+/* Test bench: 30 s keeps traffic, logs and NVS writes low while validating
+ * the link (1/3 of the old 10 s cadence). For the roof tinaco use 1 s / 250 ms
  * from 85% and the 20 dBm value below (see the field plan). */
-#define SEND_PERIOD_MS   10000
+#define SEND_PERIOD_MS   30000
 /* TX power in 0.25 dBm steps: 34 * 0.25 = 8.5 dBm (bench, low heat).
  * For the real tinaco link (roof + concrete slab) use 78 = 20 dBm. */
 #define TX_POWER_QDBM      34
