@@ -13,7 +13,7 @@ message passes an AES-128-GCM tag check and a sequence-number check.
 ### What it does
 
 - Prints chip info and MAC address on boot.
-- S3 hub: broadcasts a public `hola` every 10 s (trigger only, no secret) and
+- S3 hub: broadcasts a public `hola` every 30 s (trigger only, no secret) and
   renders on the OLED the name + message of each node that answers **with a
   valid tag**.
 - C3 node: replies `"Hola mundo, Neko"` encrypted with its role key (the test
@@ -104,7 +104,7 @@ AES-128-GCM y la comprobación de secuencia.
 ### Qué hace
 
 - Muestra info del chip y la MAC al arrancar.
-- Hub S3: difunde un `hola` público cada 10 s (solo disparador) y muestra en la
+- Hub S3: difunde un `hola` público cada 30 s (solo disparador) y muestra en la
   OLED el nombre + mensaje de cada nodo que responde **con tag válido**.
 - Nodo C3: responde `"Hola mundo, Neko"` cifrado con la clave de su rol (el
   nodo de prueba usa la clave `TINACO`), con `src`, `dst`, `seq` y la cabecera
