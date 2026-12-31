@@ -279,6 +279,46 @@ class ProtocolOTATests(unittest.TestCase):
                                        100, ctypes.byref(status), ctypes.byref(off))
         self.assertEqual((rc, status.value), (-1, ST_TOO_LARGE))
 
+    def test_new_session_supersedes_aborted_one(self):
+        """Una sesion abortada (RECEIVING) no puede secuestrar al nodo:
+        un BEGIN con otra sesion la descarta y empieza de cero."""
+        st = RxState()
+        self.c.ota_rx_state_init(ctypes.byref(st))
+        rc, status, off = self._begin(st)
+        self.assertEqual((rc, status, off), (0, ST_OK, 0))
+        self.assertEqual(self._chunk(st, 0, seq=10), (1, ST_OK, 160))
+        self.assertEqual(st.state, ST_RECEIVING)
+
+        # BEGIN con otro sha256 -> otra sesion; seq reinicia en 2.
+        meta_b = self._meta()
+        shab = bytearray(meta_b.sha256)
+        shab[0] ^= 0xFF
+        meta_b.sha256 = (ctypes.c_ubyte * 32)(*shab)
+        mb = self._meta_bytes(meta_b)
+        sid_b = ctypes.create_string_buffer(8)
+        # fw_version con longitud fija (16): pasar el array c_char a un
+        # parametro c_char_p lo trunca en el NUL y cambia el hash.
+        fw16 = self.v["fw_version"].encode().ljust(16, b"\x00")
+        self.c.ota_session_from_meta(bytes(shab), fw16, sid_b)
+        h = self._hdr(T_BEGIN, 2, 0, META_LEN, self._crc(mb),
+                      sid=bytes(sid_b.raw))
+        status, off = ctypes.c_uint8(255), ctypes.c_uint32(999999)
+        rc = self.c.ota_receiver_begin(ctypes.byref(st), ctypes.byref(h),
+                                       ctypes.byref(meta_b), ROLE_TINACO_BIT,
+                                       0x1E0000, ctypes.byref(status), ctypes.byref(off))
+        self.assertEqual((rc, status.value, off.value), (0, ST_OK, 0))
+        self.assertEqual(st.state, ST_RECEIVING)
+
+        # El chunk de la sesion nueva en offset 0 se acepta.
+        payload = self.app[self.v["chunks"][0]["offset"]:
+                           self.v["chunks"][0]["offset"] + self.v["chunks"][0]["len"]]
+        hc = self._hdr(T_CHUNK, 3, 0, len(payload), self._crc(payload),
+                       sid=bytes(sid_b.raw))
+        st_off, status = ctypes.c_uint32(999999), ctypes.c_uint8(255)
+        rc = self.c.ota_receiver_chunk(ctypes.byref(st), ctypes.byref(hc), payload,
+                                       ctypes.byref(st_off), ctypes.byref(status))
+        self.assertEqual((rc, status.value, st_off.value), (1, ST_OK, 160))
+
 
 if __name__ == "__main__":
     unittest.main()

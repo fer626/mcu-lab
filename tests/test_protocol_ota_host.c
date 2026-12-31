@@ -155,6 +155,41 @@ int main(void)
                             &status, &ack_off);
     CHECK(rc == -1 && status == OTA_ST_TOO_LARGE, "app demasiado grande");
 
+    /* 5. Sesion nueva descarta una sesion abortada (RECEIVING): el nodo
+     * no puede quedar secuestrado por una transferencia a medias; solo
+     * COMMITTING sigue ocupado. */
+    ota_rx_state_init(&st);
+    h = hdr(OTA_T_BEGIN, 1, 0, OTA_META_LEN, OTA_GOLDEN_META_CRC32, 0);
+    rc = ota_receiver_begin(&st, &h, &meta, OTA_ROLE_BIT(1), 0x1E0000,
+                            &status, &ack_off);
+    CHECK(rc == 0 && status == OTA_ST_OK && ack_off == 0, "begin sesion A");
+    h = hdr(OTA_T_CHUNK, 10, 0, OTA_GOLDEN_CHUNK_SIZE, OTA_GOLDEN_CHUNK0_CRC32, 0);
+    rc = ota_receiver_chunk(&st, &h, OTA_GOLDEN_APP, &ack_off, &status);
+    CHECK(rc == 1 && status == OTA_ST_OK && ack_off == 160, "chunk0 sesion A");
+
+    {
+        ota_meta_t meta_b;
+        ota_hdr_t hb;
+        uint8_t raw_b[OTA_META_LEN];
+        uint8_t sid_b[OTA_SESSION_LEN];
+        uint32_t crc_b = 0;
+        ota_meta_decode(OTA_GOLDEN_META, &meta_b);
+        meta_b.sha256[0] ^= 0xFF;   /* otro firmware -> otra sesion */
+        ota_meta_encode(&meta_b, raw_b);
+        ota_crc32(raw_b, sizeof(raw_b), &crc_b);
+        ota_session_from_meta(meta_b.sha256, meta_b.fw_version, sid_b);
+        hb = hdr(OTA_T_BEGIN, 2, 0, OTA_META_LEN, crc_b, 0);
+        memcpy(hb.session_id, sid_b, OTA_SESSION_LEN);
+        rc = ota_receiver_begin(&st, &hb, &meta_b, OTA_ROLE_BIT(1), 0x1E0000,
+                                &status, &ack_off);
+        CHECK(rc == 0 && status == OTA_ST_OK && ack_off == 0 && st.offset == 0,
+              "begin sesion B descarta la abortada");
+        hb = hdr(OTA_T_CHUNK, 3, 0, OTA_GOLDEN_CHUNK_SIZE, OTA_GOLDEN_CHUNK0_CRC32, 0);
+        memcpy(hb.session_id, sid_b, OTA_SESSION_LEN);
+        rc = ota_receiver_chunk(&st, &hb, OTA_GOLDEN_APP, &ack_off, &status);
+        CHECK(rc == 1 && status == OTA_ST_OK && ack_off == 160, "chunk0 sesion B");
+    }
+
     printf("OTA host test: OK (golden vectors + state machine)\n");
     return 0;
 }
