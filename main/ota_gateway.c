@@ -110,7 +110,11 @@ static esp_err_t http_get_init(esp_http_client_handle_t *out, const char *url)
     if (c == NULL) return ESP_FAIL;
     esp_err_t err = esp_http_client_open(c, 0);
     if (err == ESP_OK) {
-        err = esp_http_client_fetch_headers(c);
+        /* fetch_headers devuelve el Content-Length (positivo en un GET
+         * correcto), no un esp_err_t: solo negativo es error. */
+        if (esp_http_client_fetch_headers(c) < 0) {
+            err = ESP_FAIL;
+        }
     }
     if (err != ESP_OK || esp_http_client_get_status_code(c) != 200) {
         ESP_LOGE(TAG, "HTTP GET %s fallo: %s (status=%d)", url,
