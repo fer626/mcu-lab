@@ -266,12 +266,15 @@ int ota_receiver_begin(ota_receiver_state_t *s, const ota_hdr_t *h, const ota_me
     if (m->total_len > max_len) {
         return hdr_fail(0, OTA_ST_TOO_LARGE, out_offset, out_status);
     }
-    if (s->last_seq != 0 && h->seq < s->last_seq) {
-        return hdr_fail(0, OTA_ST_BAD_SESSION, out_offset, out_status);
+    if (s->state == OTA_RX_COMMITTING) {
+        return hdr_fail(0, OTA_ST_BUSY, out_offset, out_status);
     }
     if (s->state == OTA_RX_RECEIVING &&
         memcmp(s->session_id, h->session_id, OTA_SESSION_LEN) == 0) {
-        /* Mismo session_id: idempotente, devuelve el offset confirmado. */
+        /* Mismo session_id: replay dentro de la sesion y reanudacion. */
+        if (s->last_seq != 0 && h->seq < s->last_seq) {
+            return hdr_fail(s->offset, OTA_ST_BAD_SESSION, out_offset, out_status);
+        }
         if (s->total_len != m->total_len || memcmp(s->sha256, m->sha256, 32) != 0) {
             return hdr_fail(s->offset, OTA_ST_BAD_SESSION, out_offset, out_status);
         }
@@ -280,9 +283,10 @@ int ota_receiver_begin(ota_receiver_state_t *s, const ota_hdr_t *h, const ota_me
         *out_offset = s->offset;
         return 0;
     }
-    if (s->state == OTA_RX_RECEIVING || s->state == OTA_RX_COMMITTING) {
-        return hdr_fail(0, OTA_ST_BUSY, out_offset, out_status);
-    }
+    /* Sesion distinta (estado IDLE o una sesion anterior abortada en
+     * RECEIVING): la nueva transferencia descarta la vieja y empieza
+     * de cero. Sin esto, un BEGIN rechazado dejaria al nodo secuestrado
+     * con NACK BUSY para siempre (solo cable lo despertaria). */
 
     s->state = OTA_RX_RECEIVING;
     memcpy(s->session_id, h->session_id, OTA_SESSION_LEN);
