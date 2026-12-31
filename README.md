@@ -65,6 +65,11 @@ Address `0x3C`. Pins, channel and power live in [`main/board.h`](main/board.h).
 
 ### Verifying
 
+The S3 (hub) and C3 (node) consoles use the built-in USB Serial/JTAG as their
+primary console (`sdkconfig.defaults`, `sdkconfig.defaults.esp32c3`), so logs
+and the `s3> ` / `c3> ` REPL share the USB cable used for flashing. No UART
+bridge or baud-rate setting is needed.
+
 1. Flash `out-a` (S3) and `out-b` (C3) from the Actions artifacts.
 2. On the S3 console you should see `AUTH OK <- c3-XXXX ...`; the OLED shows
    `c3-XXXX` / `Hola mundo, Neko`.
@@ -157,6 +162,11 @@ Dirección `0x3C`. Pines, canal y potencia en [`main/board.h`](main/board.h).
 (20 dBm) para el tinaco del techo.
 
 ### Verificación
+
+La consola del S3 (hub) y del C3 (nodo) usa USB Serial/JTAG como consola
+primaria (`sdkconfig.defaults`, `sdkconfig.defaults.esp32c3`): logs y REPL
+(`s3> ` / `c3> `) comparten el mismo cable USB del flasheo, sin puente UART
+ni configuración de baudios.
 
 1. Flashea `out-a` (S3) y `out-b` (C3) desde los artefactos de Actions.
 2. En la consola del S3 debe aparecer `AUTH OK <- c3-XXXX ...`; la OLED muestra
