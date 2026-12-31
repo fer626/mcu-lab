@@ -24,12 +24,15 @@
 #include "freertos/task.h"
 
 #include "esp_chip_info.h"
+#include "esp_app_desc.h"
 #include "esp_console.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_now.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -168,6 +171,10 @@ static void wifi_init(void)
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
+    /* Consola legible: los I-level del driver inundan; lo nuestro
+     * (app/ota_gw/ota_rx) es lo que importa ver. */
+    esp_log_level_set("wifi", ESP_LOG_WARN);
+    esp_log_level_set("net80211", ESP_LOG_WARN);
     /* ESP-NOW needs the radio listening, so keep power save off. */
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
     ESP_ERROR_CHECK(esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE));
@@ -176,6 +183,47 @@ static void wifi_init(void)
 
 /* Compartida por hub y nodo (p. ej. OTA_STATUS de rollback). */
 static const uint8_t s_broadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+
+#if CONFIG_IDF_TARGET_ESP32S3
+static volatile bool s_sta_got_ip = false;
+#endif
+
+/* Identidad compacta bajo demanda: el banner de arranque se ahoga entre
+ * los logs del driver Wi-Fi; `ver` responde en cualquier momento. */
+static int cmd_ver(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    const esp_app_desc_t *app = esp_ota_get_app_description();
+    const esp_partition_t *run = esp_ota_get_running_partition();
+
+    printf("=== ver ===\n");
+#if CONFIG_IDF_TARGET_ESP32S3
+    printf("role    : hub (ESP32-S3)\n");
+#else
+    printf("role    : node (ESP32-C3)\n");
+#endif
+    printf("firmware: %s\n", app->version);
+    printf("slot    : %s @ 0x%06x\n", run->label, (unsigned)run->address);
+#if CONFIG_IDF_TARGET_ESP32S3
+    if (s_sta_got_ip) {
+        wifi_ap_record_t ap;
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+            printf("wifi    : OK ch%u rssi %d\n", (unsigned)ap.primary, (int)ap.rssi);
+        } else {
+            uint8_t ch = 0;
+            wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
+            esp_wifi_get_channel(&ch, &sec);
+            printf("wifi    : OK ch%u\n", (unsigned)ch);
+        }
+    } else {
+        printf("wifi    : %s\n",
+               wifi_store_present() ? ".. (reintentando)" : "-- (sin credenciales)");
+    }
+#endif
+    printf("============\n");
+    return 0;
+}
 
 #if CONFIG_IDF_TARGET_ESP32S3
 /* ------------------------------- hub ------------------------------------ */
@@ -200,7 +248,6 @@ static bool s_oled_ok;
 static ota_gateway_t s_ota_gw;
 static uint8_t s_ota_target_key[16];
 static int s_ota_last_pct = -1;
-static volatile bool s_sta_got_ip = false;
 
 /* Fila de estado Wi-Fi de la OLED (monocroma): OK / reintentando / sin
  * credenciales + canal. Nunca incluye SSID ni password. */
@@ -678,6 +725,13 @@ static void hub_repl_start(void)
     ESP_ERROR_CHECK(esp_console_new_repl_uart(&dev_cfg, &repl_cfg, &repl));
 #endif
 
+    const esp_console_cmd_t ver_cmd = {
+        .command = "ver",
+        .help = "Compact identity: firmware, running slot, wifi state",
+        .func = &cmd_ver,
+    };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&ver_cmd));
+
     const esp_console_cmd_t ota_cmd = {
         .command = "ota",
         .help = "Push OTA from LAN HTTP server to a C3 node: ota <url> [role]",
@@ -878,6 +932,13 @@ static void node_repl_start(void)
     ESP_LOGW(TAG, "no serial console; name stays at the MAC default");
     return;
 #endif
+
+    const esp_console_cmd_t ver_cmd = {
+        .command = "ver",
+        .help = "Compact identity: firmware, running slot",
+        .func = &cmd_ver,
+    };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&ver_cmd));
 
     const esp_console_cmd_t name_cmd = {
         .command = "name",

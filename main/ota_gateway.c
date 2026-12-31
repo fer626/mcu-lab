@@ -279,6 +279,15 @@ static esp_err_t send_meta(ota_gateway_t *gw, uint8_t type, const ota_meta_t *me
             *ack_offset = off;
             return ESP_OK;
         }
+        if (type == OTA_T_END && status == OTA_ST_BAD_SESSION) {
+            /* Con todo el app.bin ya ACKed, un END que llega a un nodo
+             * SIN sesion significa que hizo commit, envio su ACK final
+             * y reinicio: ese ACK se perdio por radio, pero la OTA
+             * tuvo exito. Reportarlo como fallo confundiria al operador. */
+            ESP_LOGW(TAG, "END: nodo commitio y reinicio (ACK final perdido); exito");
+            *ack_offset = 0;
+            return ESP_OK;
+        }
         ESP_LOGW(TAG, "%s reintento %d (status=%u off=%u)",
                  type == OTA_T_BEGIN ? "BEGIN" : "END", attempt + 1,
                  status, (unsigned)off);
