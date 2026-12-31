@@ -217,6 +217,22 @@ en la LAN):
 ota http://<IP_LAN>:18080 [tinaco|bomba|cisterna]
 ```
 
+Para que el hub S3 pueda descargar ese bundle necesita IP en la LAN: el
+comando `wifi` asocia el S3 al AP 2.4 GHz del despliegue y guarda las
+credenciales **solo en la NVS del chip** (nunca en el repo, ni en el build,
+ni en ningún log del firmware):
+
+```
+wifi <ssid> <password>    # asocia y espera IP (~15 s); informa el canal
+wifi                      # estado: credenciales en NVS, con/sin IP, canal
+wifi clear                # borra credenciales y se desconecta
+```
+
+Tras cada arranque el hub reintenta la asociación por sí solo. El firmware
+nunca imprime el SSID ni la contraseña; el aviso de canal importa porque
+ESP-NOW usa el canal fijado en `main/board.h`: si el AP no está en ese canal,
+el enlace con los nodos se rompe (elige un AP cuyo canal 2.4 GHz coincida).
+
 El build `prod` (semilla privada) se ejecuta una sola vez vía *Actions → Run
 workflow → CI* con `require_prod=true` cuando esté configurado `DEVICE_SEED`.
 Mientras falte o sea inválido, los artefactos se compilan con la semilla pública
