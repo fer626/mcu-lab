@@ -143,6 +143,12 @@ static void wifi_init(void)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* Sin interfaz STA no hay DHCP ni IP_EVENT_STA_GOT_IP: el gateway
+     * HTTP LAN la necesita (los nodos C3 no requieren netif). */
+    esp_netif_create_default_wifi_sta();
+#endif
+
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
@@ -531,6 +537,10 @@ static void hub_wifi_apply(const wifi_credentials_t *cred)
 
 static void hub_wifi_pick_bssid(wifi_credentials_t *cred)
 {
+    /* El pin aplica en esta misma conexion: la copia en memoria se
+     * actualiza junto con la NVS. */
+    memset(cred->bssid, 0xFF, sizeof(cred->bssid));
+
     wifi_scan_config_t scan_cfg = {
         .ssid = (uint8_t *)cred->ssid,
         .show_hidden = false,
@@ -571,6 +581,7 @@ static void hub_wifi_pick_bssid(wifi_credentials_t *cred)
         }
     }
     if (pick != NULL) {
+        memcpy(cred->bssid, pick->bssid, 6);
         (void)wifi_store_save_bssid(pick->bssid);
         if (pick->primary == ESPNOW_CHANNEL) {
             ESP_LOGI(TAG, "STA: AP fijado en canal %d (== ESP-NOW)",

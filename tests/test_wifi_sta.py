@@ -107,6 +107,22 @@ class WifiStaContractTests(unittest.TestCase):
         self.assertIn("bssid_set = true", body)
         self.assertIn("memcpy(cfg.sta.bssid", body)
 
+    def test_wifi_init_creates_sta_netif_for_dhcp(self):
+        """Sin interfaz netif STA no hay DHCP ni IP_EVENT_STA_GOT_IP."""
+        main = read("main/main.c")
+        self.assertIn("esp_netif_create_default_wifi_sta", main)
+
+    def test_pick_bssid_pins_in_memory_credentials_too(self):
+        """El pin debe aplicar YA, no solo tras el proximo boot.
+
+        Regresion real: cmd_wifi_hub aplicaba la config con la copia
+        previa al escaneo y el hub vagaba al AP de otro canal.
+        """
+        main = read("main/main.c")
+        body = main[main.index("static void hub_wifi_pick_bssid"):
+                    main.index("static void hub_wifi_event")]
+        self.assertIn("memcpy(cred->bssid", body)
+
     def test_cmake_lists_wifi_store(self):
         cmake = read("main/CMakeLists.txt")
         self.assertIn('"wifi_store.c"', cmake)
