@@ -138,6 +138,16 @@ static void log_boot_info(void)
     ESP_LOGI(TAG, "==============================================");
 }
 
+#if CONFIG_IDF_TARGET_ESP32S3
+/* Forward declarations: los handlers se registran DENTRO de wifi_init,
+ * antes de esp_wifi_start(), porque WIFI_EVENT_STA_START se despacha al
+ * arrancar el radio y un registro tardio pierde el autoconnect. */
+static void hub_wifi_event(void *arg, esp_event_base_t base, int32_t id,
+                           void *event_data);
+static void hub_ip_event(void *arg, esp_event_base_t base, int32_t id,
+                         void *event_data);
+#endif
+
 static void wifi_init(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
@@ -147,6 +157,12 @@ static void wifi_init(void)
     /* Sin interfaz STA no hay DHCP ni IP_EVENT_STA_GOT_IP: el gateway
      * HTTP LAN la necesita (los nodos C3 no requieren netif). */
     esp_netif_create_default_wifi_sta();
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START,
+                                               &hub_wifi_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
+                                               &hub_wifi_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                               &hub_ip_event, NULL));
 #endif
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
@@ -651,16 +667,6 @@ static void hub_ip_event(void *arg, esp_event_base_t base, int32_t id,
     }
 }
 
-static void wifi_event_register(void)
-{
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START,
-                                               &hub_wifi_event, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
-                                               &hub_wifi_event, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
-                                               &hub_ip_event, NULL));
-}
-
 
 static void hub_repl_start(void)
 {
@@ -1035,7 +1041,6 @@ void app_main(void)
     ESP_LOGI(TAG, "ESP-NOW ready on channel %d", ESPNOW_CHANNEL);
 
 #if CONFIG_IDF_TARGET_ESP32S3
-    wifi_event_register();
     s_oled_ok = (ssd1306_init() == ESP_OK);
     if (!s_oled_ok) {
         ESP_LOGW(TAG, "OLED unavailable (check I2C wiring: SDA=GPIO%d, SCL=GPIO%d)",

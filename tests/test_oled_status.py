@@ -41,11 +41,15 @@ class OledWifiStatusTests(unittest.TestCase):
 
     def test_sta_events_refresh_the_display(self):
         main = read("main/main.c")
-        events = main[main.index("static void hub_wifi_event"):
-                      main.index("static void wifi_event_register")]
+        hub_event_def = ("hub_wifi_event(void *arg, esp_event_base_t base, int32_t id,\n"
+                         "                           void *event_data)\n{")
+        ip_event_def = ("hub_ip_event(void *arg, esp_event_base_t base, int32_t id,\n"
+                        "                         void *event_data)\n{")
+        events = main[main.index(hub_event_def):
+                      main.index(ip_event_def)]
         self.assertIn("hub_render()", events)
-        ip_evt = main[main.index("static void hub_ip_event"):
-                       main.index("static void wifi_event_register")]
+        ip_evt = main[main.index(ip_event_def):
+                      main.index("static void hub_repl_start")]
         self.assertIn("hub_render()", ip_evt)
         # Sin repintar durante una OTA en curso (la OLED muestra la barra).
         self.assertIn("ota_gateway_busy", events)

@@ -77,8 +77,18 @@ class WifiStaContractTests(unittest.TestCase):
         self.assertIn("WIFI_EVENT_STA_DISCONNECTED", main)
         self.assertIn("IP_EVENT_STA_GOT_IP", main)
         self.assertIn("wifi_store_load", main)
-        boot = main[main.index("void app_main(void)"):]
-        self.assertIn("wifi_event_register(", boot)
+
+    def test_sta_handlers_registered_before_wifi_start(self):
+        """Regresion real: registrar los handlers despues de
+        esp_wifi_start() pierde WIFI_EVENT_STA_START (se despacha al
+        arrancar el radio) y el autoconnect en boot nunca ocurre."""
+        main = read("main/main.c")
+        wifi_init = main[main.index("static void wifi_init(void)"):
+                         main.index("/* Compartida por hub y nodo")]
+        reg = wifi_init.index("esp_event_handler_register")
+        start = wifi_init.index("esp_wifi_start()")
+        self.assertLess(reg, start,
+                        "los handlers STA deben registrarse antes de esp_wifi_start")
 
     def test_wifi_store_keeps_bssid_to_pin_mesh_ap(self):
         header = read("main/wifi_store.h")
@@ -102,8 +112,8 @@ class WifiStaContractTests(unittest.TestCase):
 
     def test_hub_wifi_apply_pins_bssid_when_stored(self):
         main = read("main/main.c")
-        body = main[main.index("static void hub_wifi_apply"):
-                    main.index("static void hub_wifi_event")]
+        body = main[main.index("hub_wifi_apply(const wifi_credentials_t *cred)\n{"):
+                    main.index("hub_wifi_pick_bssid(wifi_credentials_t *cred)\n{")]
         self.assertIn("bssid_set = true", body)
         self.assertIn("memcpy(cfg.sta.bssid", body)
 
@@ -119,8 +129,9 @@ class WifiStaContractTests(unittest.TestCase):
         previa al escaneo y el hub vagaba al AP de otro canal.
         """
         main = read("main/main.c")
-        body = main[main.index("static void hub_wifi_pick_bssid"):
-                    main.index("static void hub_wifi_event")]
+        body = main[main.index("hub_wifi_pick_bssid(wifi_credentials_t *cred)\n{"):
+                    main.index("hub_wifi_event(void *arg, esp_event_base_t base, int32_t id,\n"
+                               "                           void *event_data)\n{")]
         self.assertIn("memcpy(cred->bssid", body)
 
     def test_cmake_lists_wifi_store(self):
