@@ -231,10 +231,12 @@ wifi                      # estado: credenciales en NVS, con/sin IP, canal
 wifi clear                # borra credenciales y se desconecta
 ```
 
-Tras cada arranque el hub reintenta la asociación por sí solo. El firmware
-nunca imprime el SSID ni la contraseña; el aviso de canal importa porque
-ESP-NOW usa el canal fijado en `main/board.h`: si el AP no está en ese canal,
-el enlace con los nodos se rompe (elige un AP cuyo canal 2.4 GHz coincida).
+Tras cada arranque el hub reintenta la asociación por sí solo. En mallas con
+varios AP del mismo SSID en canales distintos, el comando escanea y **fija el
+BSSID del AP que esté en el canal ESP-NOW** (guardado en NVS), porque si el
+hub vaga a otro canal el enlace con los nodos se rompe. El firmware
+nunca imprime el SSID, la contraseña ni el BSSID; el aviso de canal importa
+porque ESP-NOW usa el canal fijado en `main/board.h`.
 
 El build `prod` (semilla privada) se ejecuta una sola vez vía *Actions → Run
 workflow → CI* con `require_prod=true` cuando esté configurado `DEVICE_SEED`.
