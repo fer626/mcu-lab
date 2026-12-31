@@ -534,7 +534,7 @@ static void hub_wifi_pick_bssid(wifi_credentials_t *cred)
     wifi_scan_config_t scan_cfg = {
         .ssid = (uint8_t *)cred->ssid,
         .show_hidden = false,
-        .active = true,
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
     };
     if (esp_wifi_scan_start(&scan_cfg, true) != ESP_OK) {
         ESP_LOGW(TAG, "STA: escaneo fallido; conectando sin BSSID fijo");
@@ -682,6 +682,7 @@ static void hub_repl_start(void)
         .hint = "<ssid> <password> | clear",
         .func = &cmd_wifi_hub,
     };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&ota_cmd));
     ESP_ERROR_CHECK(esp_console_cmd_register(&wifi_cmd));
 
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
