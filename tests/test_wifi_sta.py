@@ -80,6 +80,33 @@ class WifiStaContractTests(unittest.TestCase):
         boot = main[main.index("void app_main(void)"):]
         self.assertIn("wifi_event_register(", boot)
 
+    def test_wifi_store_keeps_bssid_to_pin_mesh_ap(self):
+        header = read("main/wifi_store.h")
+        src = read("main/wifi_store.c")
+        self.assertIn("bssid", header)
+        self.assertIn("wifi_store_save_bssid", header)
+        self.assertIn("wifi_store_save_bssid", src)
+        self.assertIn('"bssid"', src)
+        # load rellena bssid (0xFF.. si no hay) sin fallar.
+        self.assertIn("memset(out->bssid, 0xFF", src)
+
+    def test_cmd_wifi_picks_ap_on_espnow_channel(self):
+        main = read("main/main.c")
+        body = main[main.index("static int cmd_wifi_hub"):
+                    main.index("static void hub_repl_start")]
+        # Escaneo bloqueante y eleccion del AP del SSID en el canal ESP-NOW.
+        self.assertIn("esp_wifi_scan_start", body)
+        self.assertIn("esp_wifi_scan_get_ap_records", body)
+        self.assertIn("wifi_store_save_bssid", body)
+        self.assertIn("ESPNOW_CHANNEL", body)
+
+    def test_hub_wifi_apply_pins_bssid_when_stored(self):
+        main = read("main/main.c")
+        body = main[main.index("static void hub_wifi_apply"):
+                    main.index("static void hub_wifi_event")]
+        self.assertIn("bssid_set = true", body)
+        self.assertIn("memcpy(cfg.sta.bssid", body)
+
     def test_cmake_lists_wifi_store(self):
         cmake = read("main/CMakeLists.txt")
         self.assertIn('"wifi_store.c"', cmake)
