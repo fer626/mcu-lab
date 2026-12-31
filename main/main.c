@@ -157,8 +157,6 @@ static void wifi_init(void)
     /* Sin interfaz STA no hay DHCP ni IP_EVENT_STA_GOT_IP: el gateway
      * HTTP LAN la necesita (los nodos C3 no requieren netif). */
     esp_netif_create_default_wifi_sta();
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START,
-                                               &hub_wifi_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
                                                &hub_wifi_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
@@ -620,18 +618,11 @@ static void hub_wifi_event(void *arg, esp_event_base_t base, int32_t id,
     (void)event_data;
     wifi_credentials_t cred;
 
-    if (id == WIFI_EVENT_STA_START) {
-        if (wifi_store_load(&cred) == ESP_OK) {
-            ESP_LOGI(TAG, "STA: asociando con credenciales de NVS");
-            hub_wifi_apply(&cred);
-            esp_wifi_connect();
-        } else {
-            ESP_LOGI(TAG, "STA sin credenciales: escribe wifi <ssid> <password>");
-        }
-        if (!ota_gateway_busy(&s_ota_gw)) {
-            hub_render();
-        }
-    } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
+    /* Sin rama WIFI_EVENT_STA_START: ese evento se despacha mientras
+     * app_main aun inicializa ESP-NOW y llamar a la API wifi desde la
+     * tarea de eventos corrompia el driver (boot loop). El connect
+     * inicial se hace desde app_main, ya inicializado todo. */
+    if (id == WIFI_EVENT_STA_DISCONNECTED) {
         s_sta_got_ip = false;
         if (wifi_store_load(&cred) == ESP_OK) {
             ESP_LOGW(TAG, "STA desconectado; reintentando");
@@ -1052,6 +1043,21 @@ void app_main(void)
                                      hub_progress, NULL,
                                      hub_ota_send, NULL));
     xTaskCreate(hub_task, "hub", 4096, NULL, 5, NULL);
+
+    /* Autoconnect con credenciales de NVS, ya con ESP-NOW y gateway
+     * inicializados: llamar a la API wifi antes corrompia el driver
+     * (el evento STA_START llega mientras esp_now_init aun corre). */
+    {
+        wifi_credentials_t cred;
+        if (wifi_store_load(&cred) == ESP_OK) {
+            ESP_LOGI(TAG, "STA: autoconnect con credenciales de NVS");
+            hub_wifi_apply(&cred);
+            (void)esp_wifi_connect();
+        } else {
+            ESP_LOGI(TAG, "STA sin credenciales: escribe wifi <ssid> <password>");
+        }
+    }
+
     hub_repl_start();
 #elif CONFIG_IDF_TARGET_ESP32C3
     {

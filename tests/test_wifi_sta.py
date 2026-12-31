@@ -73,10 +73,14 @@ class WifiStaContractTests(unittest.TestCase):
 
     def test_hub_autoconnects_on_boot_if_credentials_stored(self):
         main = read("main/main.c")
-        self.assertIn("WIFI_EVENT_STA_START", main)
         self.assertIn("WIFI_EVENT_STA_DISCONNECTED", main)
         self.assertIn("IP_EVENT_STA_GOT_IP", main)
-        self.assertIn("wifi_store_load", main)
+        boot = main[main.index("void app_main(void)"):]
+        # Autoconnect directo en app_main (sin hook de STA_START): el
+        # handler de STA_START corre en la tarea de eventos mientras
+        # esp_now_init() aun no termina y corrompe el driver wifi.
+        self.assertIn("wifi_store_load", boot)
+        self.assertIn("esp_wifi_connect()", boot)
 
     def test_sta_handlers_registered_before_wifi_start(self):
         """Regresion real: registrar los handlers despues de
