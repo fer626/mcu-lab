@@ -160,7 +160,9 @@ static const uint8_t s_broadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 /* ------------------------------- hub ------------------------------------ */
 
 #define MAX_NODES     8
-#define VISIBLE_NODES 4   /* 2 text rows each, 8 rows total */
+/* Nodos visibles: fila 0 = barra de estado Wi-Fi; debajo caben 3 nodos
+ * de 2 lineas (los 3 roles definidos: tinaco, bomba, cisterna). */
+#define VISIBLE_NODES 3
 
 typedef struct {
     bool     used;
@@ -177,6 +179,25 @@ static bool s_oled_ok;
 static ota_gateway_t s_ota_gw;
 static uint8_t s_ota_target_key[16];
 static int s_ota_last_pct = -1;
+static volatile bool s_sta_got_ip = false;
+
+/* Fila de estado Wi-Fi de la OLED (monocroma): OK / reintentando / sin
+ * credenciales + canal. Nunca incluye SSID ni password. */
+static void hub_wifi_status_text(char *buf, size_t len)
+{
+    if (s_sta_got_ip) {
+        uint8_t ch = 0;
+        wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
+        if (esp_wifi_get_channel(&ch, &sec) != ESP_OK) {
+            ch = 0;
+        }
+        snprintf(buf, len, "WIFI OK ch%u", (unsigned)ch);
+    } else if (wifi_store_present()) {
+        snprintf(buf, len, "WIFI ..");
+    } else {
+        snprintf(buf, len, "WIFI --");
+    }
+}
 
 static void hub_render(void);
 
@@ -336,14 +357,17 @@ static void hub_render(void)
     }
 
     ssd1306_clear();
+    char status[24];
+    hub_wifi_status_text(status, sizeof(status));
+    ssd1306_draw_text(0, 0, status);
     if (count == 0) {
-        ssd1306_draw_text(0, 0, "ESP-NOW hub");
-        ssd1306_draw_text(0, 16, "esperando nodos...");
+        ssd1306_draw_text(0, 8, "ESP-NOW hub");
+        ssd1306_draw_text(0, 24, "esperando nodos...");
     } else {
         for (int i = 0; i < count && i < VISIBLE_NODES; i++) {
             node_entry_t *e = &s_nodes[order[i]];
-            ssd1306_draw_text(0, i * 16, e->name);
-            ssd1306_draw_text(0, i * 16 + 8, e->text);
+            ssd1306_draw_text(0, 8 + i * 16, e->name);
+            ssd1306_draw_text(0, 8 + i * 16 + 8, e->text);
         }
     }
     ssd1306_flush();
@@ -402,8 +426,6 @@ static int cmd_ota_hub(int argc, char **argv)
 /* ------------------- Wi-Fi STA del hub (HTTP LAN) ----------------------- */
 
 #define WIFI_JOIN_TIMEOUT_MS 15000
-
-static volatile bool s_sta_got_ip = false;
 
 static void hub_wifi_apply(const wifi_credentials_t *cred);
 
@@ -505,11 +527,17 @@ static void hub_wifi_event(void *arg, esp_event_base_t base, int32_t id,
         } else {
             ESP_LOGI(TAG, "STA sin credenciales: escribe wifi <ssid> <password>");
         }
+        if (!ota_gateway_busy(&s_ota_gw)) {
+            hub_render();
+        }
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
         s_sta_got_ip = false;
         if (wifi_store_load(&cred) == ESP_OK) {
             ESP_LOGW(TAG, "STA desconectado; reintentando");
             esp_wifi_connect();
+        }
+        if (!ota_gateway_busy(&s_ota_gw)) {
+            hub_render();
         }
     }
 }
@@ -523,6 +551,7 @@ static void hub_ip_event(void *arg, esp_event_base_t base, int32_t id,
         return;
     }
     const ip_event_got_ip_t *evt = (const ip_event_got_ip_t *)event_data;
+    (void)evt;
     s_sta_got_ip = true;
     uint8_t ch = 0;
     wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
@@ -531,6 +560,9 @@ static void hub_ip_event(void *arg, esp_event_base_t base, int32_t id,
     if (ch != ESPNOW_CHANNEL) {
         ESP_LOGW(TAG, "canal del AP (%u) != canal ESP-NOW (%d): el enlace con los nodos se rompe",
                  (unsigned)ch, ESPNOW_CHANNEL);
+    }
+    if (!ota_gateway_busy(&s_ota_gw)) {
+        hub_render();
     }
 }
 
