@@ -13,6 +13,7 @@
  *                   El nombre por defecto es c3-XXXX y se cambia con `name`.
  */
 #include <stdbool.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -429,6 +430,11 @@ static int cmd_ota_hub(int argc, char **argv)
 
 static void hub_wifi_apply(const wifi_credentials_t *cred);
 
+/* Escanea y fija en NVS el BSSID del AP del SSID que este en el canal
+ * ESP-NOW: las mallas con nodos en canales distintos rompen el enlace
+ * con los C3 si el hub vaga entre ellos. */
+static void hub_wifi_pick_bssid(wifi_credentials_t *cred);
+
 static int cmd_wifi_hub(int argc, char **argv)
 {
     if (argc == 1) {
@@ -465,6 +471,7 @@ static int cmd_wifi_hub(int argc, char **argv)
         printf("wifi: error leyendo NVS\n");
         return 1;
     }
+    hub_wifi_pick_bssid(&cred);
     hub_wifi_apply(&cred);
 
     s_sta_got_ip = false;
@@ -508,7 +515,74 @@ static void hub_wifi_apply(const wifi_credentials_t *cred)
     strlcpy((char *)cfg.sta.password, cred->pass, sizeof(cfg.sta.password));
     /* WPA2: los AP de despliegue suelen ser WPA2/WPA3 en transicion. */
     cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    bool pin = false;
+    for (int i = 0; i < 6; i++) {
+        if (cred->bssid[i] != 0xFF) {
+            pin = true;
+            break;
+        }
+    }
+    if (pin) {
+        cfg.sta.bssid_set = true;
+        memcpy(cfg.sta.bssid, cred->bssid, 6);
+    }
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
+}
+
+static void hub_wifi_pick_bssid(wifi_credentials_t *cred)
+{
+    wifi_scan_config_t scan_cfg = {
+        .ssid = (uint8_t *)cred->ssid,
+        .show_hidden = false,
+        .active = true,
+    };
+    if (esp_wifi_scan_start(&scan_cfg, true) != ESP_OK) {
+        ESP_LOGW(TAG, "STA: escaneo fallido; conectando sin BSSID fijo");
+        (void)wifi_store_save_bssid(NULL);
+        return;
+    }
+
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n == 0) {
+        ESP_LOGW(TAG, "STA: el SSID no aparece en el escaneo");
+        (void)wifi_store_save_bssid(NULL);
+        return;
+    }
+
+    wifi_ap_record_t *recs = malloc(n * sizeof(*recs));
+    if (recs == NULL) {
+        (void)wifi_store_save_bssid(NULL);
+        return;
+    }
+    esp_wifi_scan_get_ap_records(&n, recs);
+
+    const wifi_ap_record_t *pick = NULL;
+    for (int i = 0; i < n; i++) {
+        if (strcmp((const char *)recs[i].ssid, cred->ssid) != 0) {
+            continue;
+        }
+        if (recs[i].primary == ESPNOW_CHANNEL) {
+            pick = &recs[i];
+            break;
+        }
+        if (pick == NULL) {
+            pick = &recs[i];   /* respaldo: primer AP del SSID */
+        }
+    }
+    if (pick != NULL) {
+        (void)wifi_store_save_bssid(pick->bssid);
+        if (pick->primary == ESPNOW_CHANNEL) {
+            ESP_LOGI(TAG, "STA: AP fijado en canal %d (== ESP-NOW)",
+                     (int)pick->primary);
+        } else {
+            ESP_LOGW(TAG, "STA: AVISO ningun AP del SSID en canal %d; fijando canal %d (ESP-NOW se rompe)",
+                     ESPNOW_CHANNEL, (int)pick->primary);
+        }
+    } else {
+        (void)wifi_store_save_bssid(NULL);
+    }
+    free(recs);
 }
 
 static void hub_wifi_event(void *arg, esp_event_base_t base, int32_t id,

@@ -20,11 +20,19 @@
 typedef struct {
     char ssid[WIFI_STORE_MAX_SSID + 1];
     char pass[WIFI_STORE_MAX_PASS + 1];
+    /* BSSID del AP elegido (0xFF... = sin fijar). Se guarda para que el
+     * hub no vague entre varios AP del mismo SSID (malla con nodos en
+     * canales distintos romperia el canal ESP-NOW). */
+    uint8_t bssid[6];
 } wifi_credentials_t;
 
 /* Guarda ssid/password; rechaza (sin truncar) cadenas vacias o demasiado
  * largas: ESP_ERR_INVALID_SIZE. */
 esp_err_t wifi_store_save(const char *ssid, const char *pass);
+
+/* Fija el BSSID del AP a usar (6 bytes); wifi_store_save_bssid(NULL o
+ * 0xFF..) lo borra y el hub vuelve a conectar por SSID. */
+esp_err_t wifi_store_save_bssid(const uint8_t bssid[6]);
 
 /* ESP_OK y out relleno, o ESP_ERR_NOT_FOUND si no hay credenciales. */
 esp_err_t wifi_store_load(wifi_credentials_t *out);
