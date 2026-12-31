@@ -23,5 +23,17 @@ class HttpFetchHeadersTests(unittest.TestCase):
         self.assertRegex(src, r"esp_http_client_fetch_headers\(c\)\s*<\s*0")
 
 
+class GatewaySessionTests(unittest.TestCase):
+    def test_begin_carries_the_computed_session_id(self):
+        """send_meta hacia hdr en ceros y JAMAS rellenaba session_id:
+        el receptor comparaba su SHA256(sha256||version) contra ceros y
+        rechazaba cada BEGIN con BAD_SESSION (NACK status=1 off=0)."""
+        src = read("main/ota_gateway.c")
+        body = src[src.index("static esp_err_t send_meta"):
+                   src.index("esp_err_t ota_gateway_start")]
+        self.assertIn("ota_session_from_meta(", body)
+        self.assertRegex(body, r"hdr\.session_id")
+
+
 if __name__ == "__main__":
     unittest.main()

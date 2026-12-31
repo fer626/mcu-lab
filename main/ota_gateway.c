@@ -262,6 +262,9 @@ static esp_err_t send_meta(ota_gateway_t *gw, uint8_t type, const ota_meta_t *me
         ota_hdr_t hdr;
         memset(&hdr, 0, sizeof(hdr));
         hdr.type = type;
+        /* session_id = SHA256(sha256||fw_version): sin esto el receptor
+         * compara su hash esperado contra ceros y rechaza con BAD_SESSION. */
+        ota_session_from_meta(meta->sha256, meta->fw_version, hdr.session_id);
         hdr.offset = (type == OTA_T_END) ? meta->total_len : 0;
         uint32_t crc = 0;
         ota_crc32(raw, sizeof(raw), &crc);
