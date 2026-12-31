@@ -60,10 +60,11 @@ class DeviceSeedContractTests(unittest.TestCase):
         self.assertIn('"nk/1"', mod)
 
     def test_golden_derivation_vector(self):
-        # Misma entrada que secrets_dev.h y la MAC del C3 de banco.
+        # Misma entrada que secrets_dev.h y una MAC sintetica de prueba
+        # (nunca una MAC real de dispositivo en un repositorio publico).
         seed = bytes(range(32))
-        mac = bytes.fromhex("b81f3f2cc380")
-        expected = "0c9898b1c593158b7aeea8f036de272b"
+        mac = bytes.fromhex("aabbccddeeff")
+        expected = "c966d83b3683b3ca8f12e4e03b15f717"
         self.assertEqual(hkdf_sha256(seed, mac, b"nk/1", 16).hex(), expected)
         # MAC distinta => clave distinta (sin acoplamiento a 3 dispositivos).
         self.assertNotEqual(hkdf_sha256(seed, bytes.fromhex("001122334455"),
