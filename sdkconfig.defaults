@@ -1,5 +1,6 @@
-# Secondary console on USB Serial/JTAG so logs are visible over the USB cable.
-CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
+# Primary console on USB Serial/JTAG (same USB cable used for logs and REPL).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=n
 
 # 4 MiB flash.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
