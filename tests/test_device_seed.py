@@ -53,7 +53,10 @@ class DeviceSeedContractTests(unittest.TestCase):
 
     def test_derivation_module_uses_hkdf_and_opaque_domain(self):
         mod = read("main/device_key.c")
-        self.assertIn("mbedtls_hkdf", mod)
+        # HKDF-SHA256 implementado con primitivas HMAC de mbedTLS (sin depender
+        # de CONFIG_MBEDTLS_HKDF_C en el enlace).
+        self.assertIn("mbedtls_md_hmac", mod)
+        self.assertIn("HKDF", mod)
         self.assertIn('"nk/1"', mod)
 
     def test_golden_derivation_vector(self):
