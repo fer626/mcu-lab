@@ -45,6 +45,7 @@
 #include "protocol.h"
 #include "protocol_ota.h"
 #include "ssd1306.h"
+#include "wifi_store.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -398,6 +399,152 @@ static int cmd_ota_hub(int argc, char **argv)
     return 0;
 }
 
+/* ------------------- Wi-Fi STA del hub (HTTP LAN) ----------------------- */
+
+#define WIFI_JOIN_TIMEOUT_MS 15000
+
+static volatile bool s_sta_got_ip = false;
+
+static void hub_wifi_apply(const wifi_credentials_t *cred);
+
+static int cmd_wifi_hub(int argc, char **argv)
+{
+    if (argc == 1) {
+        if (!wifi_store_present()) {
+            printf("wifi: sin credenciales (usa: wifi <ssid> <password>)\n");
+            return 0;
+        }
+        uint8_t ch = 0;
+        wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
+        esp_wifi_get_channel(&ch, &sec);
+        printf("wifi: credenciales en NVS | %s | canal %u\n",
+               s_sta_got_ip ? "con IP" : "sin IP", (unsigned)ch);
+        return 0;
+    }
+
+    if (strcmp(argv[1], "clear") == 0) {
+        esp_wifi_disconnect();
+        wifi_store_clear();
+        printf("wifi: credenciales borradas\n");
+        return 0;
+    }
+
+    if (argc < 3) {
+        printf("uso: wifi <ssid> <password> | clear\n");
+        return 1;
+    }
+    if (wifi_store_save(argv[1], argv[2]) != ESP_OK) {
+        printf("wifi: credenciales invalidas (ssid 1..32, password 1..64, sin espacios)\n");
+        return 1;
+    }
+
+    wifi_credentials_t cred;
+    if (wifi_store_load(&cred) != ESP_OK) {
+        printf("wifi: error leyendo NVS\n");
+        return 1;
+    }
+    hub_wifi_apply(&cred);
+
+    s_sta_got_ip = false;
+    esp_err_t err = esp_wifi_disconnect();
+    if (err == ESP_OK || err == ESP_ERR_WIFI_NOT_STARTED) {
+        err = esp_wifi_connect();
+    }
+    if (err != ESP_OK) {
+        printf("wifi: connect fallo: %s\n", esp_err_to_name(err));
+        return 1;
+    }
+
+    const int step_ms = 250;
+    for (int waited = 0; waited < WIFI_JOIN_TIMEOUT_MS && !s_sta_got_ip;
+         waited += step_ms) {
+        vTaskDelay(pdMS_TO_TICKS(step_ms));
+    }
+    if (!s_sta_got_ip) {
+        printf("wifi: sin IP tras %d ms (revisa credenciales); sigo reintentando\n",
+               WIFI_JOIN_TIMEOUT_MS);
+        return 1;
+    }
+
+    uint8_t ch = 0;
+    wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
+    if (esp_wifi_get_channel(&ch, &sec) == ESP_OK) {
+        if (ch != ESPNOW_CHANNEL) {
+            printf("wifi: ATENCION: el AP esta en canal %u y ESP-NOW usa %d\n",
+                   (unsigned)ch, ESPNOW_CHANNEL);
+        } else {
+            printf("wifi: conectado en canal %u (== ESP-NOW)\n", (unsigned)ch);
+        }
+    }
+    return 0;
+}
+
+static void hub_wifi_apply(const wifi_credentials_t *cred)
+{
+    wifi_config_t cfg = { 0 };
+    strlcpy((char *)cfg.sta.ssid, cred->ssid, sizeof(cfg.sta.ssid));
+    strlcpy((char *)cfg.sta.password, cred->pass, sizeof(cfg.sta.password));
+    /* WPA2: los AP de despliegue suelen ser WPA2/WPA3 en transicion. */
+    cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
+}
+
+static void hub_wifi_event(void *arg, esp_event_base_t base, int32_t id,
+                           void *event_data)
+{
+    (void)arg;
+    (void)base;
+    (void)event_data;
+    wifi_credentials_t cred;
+
+    if (id == WIFI_EVENT_STA_START) {
+        if (wifi_store_load(&cred) == ESP_OK) {
+            ESP_LOGI(TAG, "STA: asociando con credenciales de NVS");
+            hub_wifi_apply(&cred);
+            esp_wifi_connect();
+        } else {
+            ESP_LOGI(TAG, "STA sin credenciales: escribe wifi <ssid> <password>");
+        }
+    } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
+        s_sta_got_ip = false;
+        if (wifi_store_load(&cred) == ESP_OK) {
+            ESP_LOGW(TAG, "STA desconectado; reintentando");
+            esp_wifi_connect();
+        }
+    }
+}
+
+static void hub_ip_event(void *arg, esp_event_base_t base, int32_t id,
+                         void *event_data)
+{
+    (void)arg;
+    (void)base;
+    if (id != IP_EVENT_STA_GOT_IP) {
+        return;
+    }
+    const ip_event_got_ip_t *evt = (const ip_event_got_ip_t *)event_data;
+    s_sta_got_ip = true;
+    uint8_t ch = 0;
+    wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
+    esp_wifi_get_channel(&ch, &sec);
+    ESP_LOGI(TAG, "STA con IP (canal %u)", (unsigned)ch);
+    if (ch != ESPNOW_CHANNEL) {
+        ESP_LOGW(TAG, "canal del AP (%u) != canal ESP-NOW (%d): el enlace con los nodos se rompe",
+                 (unsigned)ch, ESPNOW_CHANNEL);
+    }
+}
+
+static void wifi_event_register(void)
+{
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START,
+                                               &hub_wifi_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
+                                               &hub_wifi_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                               &hub_ip_event, NULL));
+}
+
+
 static void hub_repl_start(void)
 {
     esp_console_repl_t *repl = NULL;
@@ -423,7 +570,14 @@ static void hub_repl_start(void)
         .hint = "<url> [tinaco|bomba|cisterna]",
         .func = &cmd_ota_hub,
     };
-    ESP_ERROR_CHECK(esp_console_cmd_register(&ota_cmd));
+    const esp_console_cmd_t wifi_cmd = {
+        .command = "wifi",
+        .help = "Join the deployment LAN; credentials stay in local NVS: wifi <ssid> <password> | clear",
+        .hint = "<ssid> <password> | clear",
+        .func = &cmd_wifi_hub,
+    };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&wifi_cmd));
+
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
 }
 
@@ -763,6 +917,7 @@ void app_main(void)
     ESP_LOGI(TAG, "ESP-NOW ready on channel %d", ESPNOW_CHANNEL);
 
 #if CONFIG_IDF_TARGET_ESP32S3
+    wifi_event_register();
     s_oled_ok = (ssd1306_init() == ESP_OK);
     if (!s_oled_ok) {
         ESP_LOGW(TAG, "OLED unavailable (check I2C wiring: SDA=GPIO%d, SCL=GPIO%d)",
