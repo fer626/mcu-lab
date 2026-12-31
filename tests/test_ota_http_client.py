@@ -34,6 +34,14 @@ class GatewaySessionTests(unittest.TestCase):
         self.assertIn("ota_session_from_meta(", body)
         self.assertRegex(body, r"hdr\.session_id")
 
+    def test_chunk_frames_carry_the_session_id_too(self):
+        """El loop de CHUNK hacia hdr en ceros: el receptor comparaba
+        su sesion contra ceros y NACKeaba cada chunk con BAD_SESSION."""
+        src = read("main/ota_gateway.c")
+        chunk = src[src.index("hdr.type = OTA_T_CHUNK;"):
+                    src.index("if (status == OTA_ST_OK &&")]
+        self.assertIn("hdr.session_id", chunk)
+
 
 if __name__ == "__main__":
     unittest.main()

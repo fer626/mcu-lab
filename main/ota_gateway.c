@@ -379,10 +379,15 @@ esp_err_t ota_gateway_start(ota_gateway_t *gw, const char *base_url)
 
         bool acked = false;
         bool rewinded = false;
+        /* La sesion se calcula una vez y viaja en cada CHUNK: el receptor
+         * compara contra su sesion guardada y rechaza ceros. */
+        uint8_t session[OTA_SESSION_LEN];
+        ota_session_from_meta(meta.sha256, meta.fw_version, session);
         for (int attempt = 0; attempt < OTA_GW_MAX_RETRIES && !acked && !rewinded; attempt++) {
             ota_hdr_t hdr;
             memset(&hdr, 0, sizeof(hdr));
             hdr.type = OTA_T_CHUNK;
+            memcpy(hdr.session_id, session, OTA_SESSION_LEN);
             hdr.offset = offset;
             uint32_t seen = last_ack_seq(gw);
             if (send_frame(gw, &hdr, plain, want) != ESP_OK) {
