@@ -90,6 +90,38 @@ class OledRecoveryTests(unittest.TestCase):
         self.assertIn("ssd1306_init()", body)
         self.assertIn("hub_render()", body)
 
+    def test_reconfigure_never_blanks_the_panel(self):
+        """Latido invisible: sin 0xAE (display off) y sin frame en blanco.
+        El 0xAF final enciende el display si estaba apagado y es
+        idempotente si ya estaba on."""
+        header = read("main/ssd1306.h")
+        self.assertIn("esp_err_t ssd1306_reconfigure(void);", header)
+        src = read("main/ssd1306.c")
+        body = src[src.index("esp_err_t ssd1306_reconfigure"):
+                   src.index("void ssd1306_clear")]
+        self.assertIn("0xAF", body)
+        self.assertNotIn("0xAE", body)
+        self.assertNotIn("ssd1306_clear", body)
+        self.assertNotIn("ssd1306_flush", body)
+
+    def test_init_uses_reconfigure_after_display_off(self):
+        """El init completo (recuperacion) apaga, reconfigura y enciende."""
+        src = read("main/ssd1306.c")
+        body = src[src.index("esp_err_t ssd1306_init"):
+                   src.index("esp_err_t ssd1306_reconfigure")]
+        self.assertIn("0xAE", body)
+        self.assertIn("ssd1306_reconfigure", body)
+
+    def test_heartbeat_uses_reconfigure_not_full_init(self):
+        """El camino sano del hub_task no debe apagar el display jamas."""
+        main = read("main/main.c")
+        body = main[main.index("static void hub_task"):
+                    main.index("static void node_repl_start")]
+        healthy = body[body.index("if (s_oled_ok)"):
+                       body.index("if (!s_oled_ok)")]
+        self.assertIn("ssd1306_reconfigure()", healthy)
+        self.assertNotIn("ssd1306_init()", healthy)
+
     def test_hub_task_probes_the_panel_even_without_traffic(self):
         main = read("main/main.c")
         body = main[main.index("static void hub_task"):
