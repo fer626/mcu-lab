@@ -57,6 +57,22 @@ secret or MAC list: flash it with the same seed.
   anything that is not 64 hex chars and marks `profile=prod` only when valid.
 - Rotating the seed means flashing every board again.
 
+### Master/slave architecture (executable contract)
+
+- **Master (S3)**: the only board with LAN connectivity — Wi-Fi
+  credentials, network interface, AP scan and the HTTP→ESP-NOW OTA
+  gateway live exclusively in its code section.
+- **Slaves (C3)**: ESP-NOW is the mandatory core; the Wi-Fi *radio*
+  driver initialises because ESP-NOW rides on 802.11, but a slave can
+  never associate (no connect, no netif, no credentials, no scan).
+  `tests/test_architecture.py` fails the build if any of that ever
+  reaches the node section.
+- **Optional slave capabilities** (OLED, BLE) are build profiles
+  (`CONFIG_NEKO_SLAVE_OLED`, `CONFIG_NEKO_SLAVE_BLE`, off by default).
+  For maintenance, the master pushes a debug variant over FOTA and
+  returns the lean one afterwards — no cable, and production slaves
+  never carry drivers their purpose doesn't need.
+
 ### Wiring (OLED on the ESP32-S3)
 
 | OLED | ESP32-S3-DevKitC-1 |
@@ -165,6 +181,22 @@ la misma semilla.
   aleatorios (`python3 -c "import secrets; print(secrets.token_hex(32))"`). CI
   rechaza cualquier otro valor y solo marca `profile=prod` si es válido.
 - Rotar la semilla implica reflashear todas las placas.
+
+### Arquitectura maestro/esclavo (contrato ejecutable)
+
+- **Maestro (S3)**: la única placa con conectividad LAN — credenciales
+  Wi-Fi, interfaz de red, escaneo de APs y el gateway HTTP→ESP-NOW viven
+  exclusivamente en su sección de código.
+- **Esclavos (C3)**: ESP-NOW es el núcleo obligatorio; el *driver de
+  radio* se inicializa porque ESP-NOW viaja sobre 802.11, pero un
+  esclavo jamás puede asociarse (sin connect, sin netif, sin
+  credenciales, sin escaneo). `tests/test_architecture.py` rompe el
+  build si algo de eso llega algún día a la sección del nodo.
+- **Capacidades opcionales del esclavo** (OLED, BLE) son perfiles de
+  build (`CONFIG_NEKO_SLAVE_OLED`, `CONFIG_NEKO_SLAVE_BLE`, apagadas
+  por defecto). Para mantenimiento, el maestro empuja la variante de
+  debug por FOTA y devuelve la ligera al terminar — sin cable, y los
+  esclavos de producción nunca llevan drivers que su propósito no pide.
 
 ### Conexión (OLED en la ESP32-S3)
 
