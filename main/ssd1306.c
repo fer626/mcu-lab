@@ -204,8 +204,36 @@ esp_err_t ssd1306_init(void)
         return err;
     }
 
-    static const uint8_t init_seq[] = {
-        0xAE,        /* display off */
+    /* Recuperacion completa: apagar, reconfigurar (setup + display on)
+     * y pintar un frame en blanco. El latido diario usa reconfigure(). */
+    uint8_t off = 0xAE;
+    uint8_t buf[2] = { 0x00, 0 };
+    buf[1] = off;
+    err = i2c_master_transmit(s_dev, buf, sizeof(buf), OLED_I2C_TIMEOUT_MS);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "display off: %s", esp_err_to_name(err));
+        return err;
+    }
+    if (ssd1306_reconfigure() != ESP_OK) {
+        ESP_LOGE(TAG, "reconfigure: fallo tras display off");
+        return ESP_FAIL;
+    }
+
+    ssd1306_clear();
+    ssd1306_flush();
+    return ESP_OK;
+}
+
+esp_err_t ssd1306_reconfigure(void)
+{
+    if (s_dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* Setup del panel sin apagar nunca el display y con el comando de
+     * encendido al final: activa si estaba apagado y es idempotente si
+     * ya estaba encendido. Sin frames en blanco: el caller redibuja. */
+    static const uint8_t setup[] = {
         0x20, 0x02,  /* page addressing mode */
         0xB0,        /* page start 0 */
         0xC8,        /* COM scan direction remapped */
@@ -226,17 +254,15 @@ esp_err_t ssd1306_init(void)
         0xAF,        /* display on */
     };
 
-    uint8_t buf[sizeof(init_seq) + 1];
+    uint8_t buf[sizeof(setup) + 1];
     buf[0] = 0x00;
-    memcpy(&buf[1], init_seq, sizeof(init_seq));
-    err = i2c_master_transmit(s_dev, buf, sizeof(buf), OLED_I2C_TIMEOUT_MS);
+    memcpy(&buf[1], setup, sizeof(setup));
+    esp_err_t err = i2c_master_transmit(s_dev, buf, sizeof(buf),
+                                        OLED_I2C_TIMEOUT_MS);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "init sequence: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "reconfigure: %s", esp_err_to_name(err));
         return err;
     }
-
-    ssd1306_clear();
-    ssd1306_flush();
     return ESP_OK;
 }
 

@@ -787,10 +787,10 @@ static void hub_task(void *arg)
                     s_oled_ok = false;
                     ESP_LOGW(TAG, "OLED ausente (sin ACK); re-init en curso");
                 } else {
-                    /* Latido: re-configura y redibuja aunque parezca
-                     * sano; cubre reconexiones mas rapidas que el
-                     * periodo de sondeo. */
-                    (void)ssd1306_init();
+                    /* Latido invisible: reconfigura sin apagar el display
+                     * y redibuja el mismo contenido; revives un panel
+                     * muerto en silencio sin que el ojo lo note. */
+                    (void)ssd1306_reconfigure();
                     hub_render();
                 }
             }

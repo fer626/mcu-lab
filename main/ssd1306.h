@@ -10,8 +10,14 @@
 
 #include "esp_err.h"
 
-/* Bring up the I2C bus and initialise the panel. Returns ESP_OK on success. */
+/* Bring up the I2C bus and initialise the panel (recovery path: may
+ * blank the panel briefly). Returns ESP_OK on success. */
 esp_err_t ssd1306_init(void);
+
+/* Invisible heartbeat: re-send the panel setup WITHOUT switching the
+ * display off and without blank frames, then turn the display on
+ * (idempotent). Revives a silently-dead panel with no visible blink. */
+esp_err_t ssd1306_reconfigure(void);
 
 /* Traffic-independent panel presence probe (address ACK only). The
  * SSD1306 datasheet marks the I2C read path as OPTIONAL and many cheap
