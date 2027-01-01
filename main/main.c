@@ -776,17 +776,25 @@ static void hub_task(void *arg)
             last_send = now;
         }
 
-        /* OLED robusta: si el panel cayo (rail cortado) o nunca estuvo,
-         * reintentar init: reconfigura los GPIO del bus I2C y revive la
-         * pantalla sin reiniciar el chip. Tambien detecta un panel
-         * enchufado con el sistema ya corriendo. */
-        if (!s_oled_ok &&
-            now - last_oled_try >= pdMS_TO_TICKS(OLED_RETRY_PERIOD_MS)) {
+        /* OLED robusta: chequeo de salud cada OLED_RETRY_PERIOD_MS sin
+         * depender del trafico de nodos. El panel puede volver a
+         * ACK-ear tras reconectar un rail pero quedar en fabrica con
+         * el display apagado; la lectura de estado lo detecta y el
+         * ciclo de re-init lo revive sin reiniciar el chip. */
+        if (now - last_oled_try >= pdMS_TO_TICKS(OLED_RETRY_PERIOD_MS)) {
             last_oled_try = now;
-            if (ssd1306_init() == ESP_OK) {
-                s_oled_ok = true;
-                ESP_LOGI(TAG, "OLED recuperada");
-                hub_render();
+            if (s_oled_ok) {
+                if (ssd1306_healthcheck() != ESP_OK) {
+                    s_oled_ok = false;
+                    ESP_LOGW(TAG, "OLED caida (sondeo de estado); re-init en curso");
+                }
+            }
+            if (!s_oled_ok) {
+                if (ssd1306_init() == ESP_OK) {
+                    s_oled_ok = true;
+                    ESP_LOGI(TAG, "OLED recuperada");
+                    hub_render();
+                }
             }
         }
     }
