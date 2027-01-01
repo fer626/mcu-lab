@@ -154,6 +154,18 @@ static void i2c_scan(void)
 
 esp_err_t ssd1306_init(void)
 {
+    /* Re-ejecutable: si el bus ya existe (init previo), se desmonta y se
+     * reconfiguran los GPIO. Eso despega un SDA colgado por un panel sin
+     * GND/VCC y permite revivir la pantalla sin reiniciar el chip. */
+    if (s_dev != NULL) {
+        i2c_master_bus_rm_device(s_dev);
+        s_dev = NULL;
+    }
+    if (s_bus != NULL) {
+        i2c_del_master_bus(s_bus);
+        s_bus = NULL;
+    }
+
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0,
         .sda_io_num = OLED_SDA_GPIO,
@@ -257,7 +269,7 @@ void ssd1306_draw_text(int x, int y, const char *text)
     }
 }
 
-void ssd1306_progress(int percent, const char *label)
+esp_err_t ssd1306_progress(int percent, const char *label)
 {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
@@ -290,22 +302,29 @@ void ssd1306_progress(int percent, const char *label)
     char pct[24];
     snprintf(pct, sizeof(pct), "OTA %d%%", percent);
     ssd1306_draw_text(0, 40, pct);
-    ssd1306_flush();
+    return ssd1306_flush();
 }
 
-void ssd1306_flush(void)
+esp_err_t ssd1306_flush(void)
 {
     static uint8_t chunk[OLED_WIDTH + 1];
+    esp_err_t first_err = ESP_OK;
 
     for (int page = 0; page < OLED_PAGES; page++) {
-        send_cmd((uint8_t)(0xB0 | page));
-        send_cmd(0x00);
-        send_cmd(0x10);
-
-        chunk[0] = 0x40;
-        memcpy(&chunk[1], &s_buf[page * OLED_WIDTH], OLED_WIDTH);
-        i2c_master_transmit(s_dev, chunk, sizeof(chunk), OLED_I2C_TIMEOUT_MS);
+        esp_err_t err = send_cmd((uint8_t)(0xB0 | page));
+        if (err == ESP_OK) err = send_cmd(0x00);
+        if (err == ESP_OK) err = send_cmd(0x10);
+        if (err == ESP_OK) {
+            chunk[0] = 0x40;
+            memcpy(&chunk[1], &s_buf[page * OLED_WIDTH], OLED_WIDTH);
+            err = i2c_master_transmit(s_dev, chunk, sizeof(chunk),
+                                      OLED_I2C_TIMEOUT_MS);
+        }
+        if (err != ESP_OK && first_err == ESP_OK) {
+            first_err = err;
+        }
     }
+    return first_err;
 }
 
 #endif /* CONFIG_IDF_TARGET_ESP32S3 */

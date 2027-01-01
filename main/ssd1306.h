@@ -19,8 +19,10 @@ void ssd1306_clear(void);
 /* Draw NUL-terminated ASCII text. `y` must be a multiple of 8. */
 void ssd1306_draw_text(int x, int y, const char *text);
 
-/* Progress bar (0..100, or -1 for rollback) shown during OTA transfers. */
-void ssd1306_progress(int percent, const char *label);
+/* Progress bar (0..100, or -1 for rollback) shown during OTA transfers.
+ * Returns the first I2C error so the caller can mark the panel as down. */
+esp_err_t ssd1306_progress(int percent, const char *label);
 
-/* Push the local frame buffer to the panel. */
-void ssd1306_flush(void);
+/* Push the local frame buffer to the panel. Returns the first I2C error
+ * so the caller can mark the panel as down and retry init later. */
+esp_err_t ssd1306_flush(void);

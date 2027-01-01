@@ -230,8 +230,9 @@ static int cmd_ver(int argc, char **argv)
 
 #define MAX_NODES     8
 /* Nodos visibles: fila 0 = barra de estado Wi-Fi; debajo caben 3 nodos
- * de 2 lineas (los 3 roles definidos: tinaco, bomba, cisterna). */
+ * de 3 roles (tinaco, bomba, cisterna). Reintento de panel caido/enchufado. */
 #define VISIBLE_NODES 3
+#define OLED_RETRY_PERIOD_MS 10000
 
 typedef struct {
     bool     used;
@@ -316,7 +317,9 @@ static void hub_progress(int percent, const char *stage, void *ctx)
     }
     s_ota_last_pct = percent;
     if (s_oled_ok) {
-        ssd1306_progress(percent, stage);
+        if (ssd1306_progress(percent, stage) != ESP_OK) {
+            s_oled_ok = false;
+        }
     }
     if (strcmp(stage, "done") == 0 || strcmp(stage, "rollback") == 0) {
         vTaskDelay(pdMS_TO_TICKS(1500));
@@ -438,7 +441,13 @@ static void hub_render(void)
             ssd1306_draw_text(0, 8 + i * 16 + 8, e->text);
         }
     }
-    ssd1306_flush();
+    if (ssd1306_flush() != ESP_OK) {
+        /* El panel no contesta (rail cortado, cable fuera): se marca
+         * caida para que hub_task reintente init sin reiniciar el chip. */
+        s_oled_ok = false;
+        ESP_LOGW(TAG, "OLED sin respuesta; reintentos cada %d ms",
+                 OLED_RETRY_PERIOD_MS);
+    }
 }
 
 static void hub_broadcast(const char *msg)
@@ -754,6 +763,7 @@ static void hub_task(void *arg)
 {
     (void)arg;
     TickType_t last_send = xTaskGetTickCount() - pdMS_TO_TICKS(SEND_PERIOD_MS);
+    TickType_t last_oled_try = 0;
 
     while (1) {
         rx_packet_t pkt;
@@ -766,6 +776,20 @@ static void hub_task(void *arg)
             ESP_LOGI(TAG, "TX -> broadcast: \"hola\" (trigger, sin datos)");
             hub_broadcast("hola");
             last_send = now;
+        }
+
+        /* OLED robusta: si el panel cayo (rail cortado) o nunca estuvo,
+         * reintentar init: reconfigura los GPIO del bus I2C y revive la
+         * pantalla sin reiniciar el chip. Tambien detecta un panel
+         * enchufado con el sistema ya corriendo. */
+        if (!s_oled_ok &&
+            now - last_oled_try >= pdMS_TO_TICKS(OLED_RETRY_PERIOD_MS)) {
+            last_oled_try = now;
+            if (ssd1306_init() == ESP_OK) {
+                s_oled_ok = true;
+                ESP_LOGI(TAG, "OLED recuperada");
+                hub_render();
+            }
         }
     }
 }
