@@ -15,7 +15,7 @@ message passes an AES-128-GCM tag check and a sequence-number check.
 - Prints chip info and MAC address on boot.
 - S3 hub: broadcasts a public `hola` every 30 s (trigger only, no secret) and
   renders on the OLED **GSM-style Wi-Fi signal bars** (3 filled = excellent,
-  2 = stable, 1 = weak but connected, hollow = no connection) plus the name +
+  2 = stable, 1 = weak but connected, outline = no connection) plus the name +
   message of each node that answers **with a valid tag**. The display also
   self-heals without reads (the SSD1306 I2C read path is optional and most
   cheap modules skip it): the hub probes the panel presence by ACK on a
@@ -72,6 +72,16 @@ secret or MAC list: flash it with the same seed.
   For maintenance, the master pushes a debug variant over FOTA and
   returns the lean one afterwards — no cable, and production slaves
   never carry drivers their purpose doesn't need.
+
+- **Multi-master**: the architecture tolerates N masters out of the box —
+  nodes reply to whichever hub triggered them (`pkt.src`), and each node's
+  key derives from its own MAC + the shared seed, so any master
+  authenticates any node (pinned by `tests/test_architecture.py`). With
+  2 masters and 3 nodes the data plane is ~8 tiny frames per 30-second
+  cycle — negligible airtime. Keep OTA one-master-at-a-time as an
+  administrative rule: concurrent streams of the same image stay safe
+  (offset-idempotent chunks, unicast ACKs, END-as-committed) but double
+  the airtime.
 
 ### Wiring (OLED on the ESP32-S3)
 
@@ -138,7 +148,7 @@ AES-128-GCM y la comprobación de secuencia.
 - Muestra info del chip y la MAC al arrancar.
 - Hub S3: difunde un `hola` público cada 30 s (solo disparador) y muestra en la
   OLED **barritas de señal Wi-Fi estilo GSM** (3 llenas = excelente, 2 =
-  estable, 1 = mala pero conectada, huecas = sin conexión) y debajo el nombre
+  estable, 1 = mala pero conectada, con contorno = sin conexión) y debajo el nombre
   + mensaje de cada nodo que responde **con tag válido**. La pantalla además
   se auto-cura sin lecturas (el modo read I2C del SSD1306 es opcional y la
   mayoría de los módulos económicos no lo implementan): el hub sondea la
@@ -197,6 +207,17 @@ la misma semilla.
   por defecto). Para mantenimiento, el maestro empuja la variante de
   debug por FOTA y devuelve la ligera al terminar — sin cable, y los
   esclavos de producción nunca llevan drivers que su propósito no pide.
+
+- **Multi-maestro**: la arquitectura tolera N maestros de fábrica — los
+  nodos responden a quien los disparó (`pkt.src`) y la clave de cada nodo
+  se deriva de su propia MAC + la semilla compartida, así que cualquier
+  maestro autentica a cualquier nodo (fijado en
+  `tests/test_architecture.py`). Con 2 maestros y 3 nodos, el plano de
+  datos son ~8 tramas diminutas por ciclo de 30 segundos — aire
+  despreciable. La OTA se
+  mantiene como regla administrativa de un maestro a la vez: dos flujos
+  simultáneos de la misma imagen no corrompen (chunks idempotentes por
+  offset, ACKs unicast, END-as-committed) pero duplican el aire.
 
 ### Conexión (OLED en la ESP32-S3)
 
