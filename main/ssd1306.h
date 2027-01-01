@@ -13,10 +13,11 @@
 /* Bring up the I2C bus and initialise the panel. Returns ESP_OK on success. */
 esp_err_t ssd1306_init(void);
 
-/* Traffic-independent panel probe: fails if the panel is gone (no ACK)
- * or if it ACKs with the display OFF (bit 6 of the status register),
- * which happens when a power rail was cut and reconnected. */
-esp_err_t ssd1306_healthcheck(void);
+/* Traffic-independent panel presence probe (address ACK only). The
+ * SSD1306 datasheet marks the I2C read path as OPTIONAL and many cheap
+ * modules do not implement it, so this driver never reads: presence is
+ * probed by ACK and health is enforced by periodic re-init. */
+bool ssd1306_present(void);
 
 /* Clear the local frame buffer (does not touch the panel until flush). */
 void ssd1306_clear(void);

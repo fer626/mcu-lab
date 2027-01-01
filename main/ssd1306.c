@@ -305,28 +305,12 @@ esp_err_t ssd1306_progress(int percent, const char *label)
     return ssd1306_flush();
 }
 
-esp_err_t ssd1306_healthcheck(void)
+bool ssd1306_present(void)
 {
-    if (s_bus == NULL || s_dev == NULL) {
-        return ESP_ERR_INVALID_STATE;
+    if (s_bus == NULL) {
+        return false;
     }
-    if (i2c_master_probe(s_bus, OLED_I2C_ADDR, 20) != ESP_OK) {
-        return ESP_ERR_TIMEOUT;
-    }
-    /* Lectura del registro de estado: bit 6 (0x40) = display ON.
-     * Un panel al que se le corto y reconecto un rail vuelve a ACK-ear
-     * pero queda en fabrica con el display apagado: solo esto lo delata. */
-    uint8_t ctrl = 0x00;   /* D/C = 0: siguiente lectura es de estado */
-    uint8_t st = 0;
-    esp_err_t err = i2c_master_transmit_receive(s_dev, &ctrl, 1, &st, 1,
-                                                OLED_I2C_TIMEOUT_MS);
-    if (err != ESP_OK) {
-        return err;
-    }
-    if (!(st & 0x40)) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    return ESP_OK;
+    return i2c_master_probe(s_bus, OLED_I2C_ADDR, 20) == ESP_OK;
 }
 
 /* Barritas de señal estilo GSM: 3 columnas de 2 px con alturas 3/5/7 y

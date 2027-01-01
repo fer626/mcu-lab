@@ -776,17 +776,22 @@ static void hub_task(void *arg)
             last_send = now;
         }
 
-        /* OLED robusta: chequeo de salud cada OLED_RETRY_PERIOD_MS sin
-         * depender del trafico de nodos. El panel puede volver a
-         * ACK-ear tras reconectar un rail pero quedar en fabrica con
-         * el display apagado; la lectura de estado lo detecta y el
-         * ciclo de re-init lo revive sin reiniciar el chip. */
+        /* OLED robusta sin lecturas (el modo read I2C del SSD1306 es
+         * OPCIONAL y este modulo no lo implementa): sondeo de presencia
+         * + refresco periodico. Un panel reconectado a medias (display
+         * apagado pero ACK) queda re-configurado en el mismo ciclo. */
         if (now - last_oled_try >= pdMS_TO_TICKS(OLED_RETRY_PERIOD_MS)) {
             last_oled_try = now;
             if (s_oled_ok) {
-                if (ssd1306_healthcheck() != ESP_OK) {
+                if (!ssd1306_present()) {
                     s_oled_ok = false;
-                    ESP_LOGW(TAG, "OLED caida (sondeo de estado); re-init en curso");
+                    ESP_LOGW(TAG, "OLED ausente (sin ACK); re-init en curso");
+                } else {
+                    /* Latido: re-configura y redibuja aunque parezca
+                     * sano; cubre reconexiones mas rapidas que el
+                     * periodo de sondeo. */
+                    (void)ssd1306_init();
+                    hub_render();
                 }
             }
             if (!s_oled_ok) {
