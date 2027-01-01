@@ -82,6 +82,21 @@ class WifiStaContractTests(unittest.TestCase):
         self.assertIn("wifi_store_load", boot)
         self.assertIn("esp_wifi_connect()", boot)
 
+    def test_wifi_heartbeat_recovers_without_events(self):
+        """Leccion de la OLED: la recuperacion no puede depender solo del
+        evento DISCONNECTED. Si el AP fijado (BSSID) murio, el hub debe
+        re-escanear, re-elegir un AP vivo y reintentar de forma
+        periodica e independiente del trafico."""
+        main = read("main/main.c")
+        self.assertIn("WIFI_HEARTBEAT_PERIOD_MS", main)
+        body = main[main.index("static void hub_task"):
+                    main.index("static void node_repl_start")]
+        self.assertIn("wifi_store_present()", body)
+        self.assertIn("hub_wifi_pick_bssid", body)
+        self.assertIn("hub_wifi_apply", body)
+        self.assertIn("esp_wifi_connect()", body)
+        self.assertIn("!s_sta_got_ip", body)
+
     def test_sta_handlers_registered_before_wifi_start(self):
         """Regresion real: registrar los handlers despues de
         esp_wifi_start() pierde WIFI_EVENT_STA_START (se despacha al
