@@ -19,6 +19,10 @@ void ssd1306_clear(void);
 /* Draw NUL-terminated ASCII text. `y` must be a multiple of 8. */
 void ssd1306_draw_text(int x, int y, const char *text);
 
+/* GSM-style Wi-Fi signal: 3 vertical bars with heights 3/5/7 px and a
+ * shared baseline at y+7. Bars below `filled` (0..3) are drawn hollow. */
+void ssd1306_draw_signal_bars(int x, int y, int filled);
+
 /* Progress bar (0..100, or -1 for rollback) shown during OTA transfers.
  * Returns the first I2C error so the caller can mark the panel as down. */
 esp_err_t ssd1306_progress(int percent, const char *label);

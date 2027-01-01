@@ -305,6 +305,41 @@ esp_err_t ssd1306_progress(int percent, const char *label)
     return ssd1306_flush();
 }
 
+/* Barritas de señal estilo GSM: 3 columnas de 2 px con alturas 3/5/7 y
+ * base común en y+7. Las barras por debajo de `filled` quedan huecas:
+ * 3 llenas = excelente, 2 = estable, 1 = mala pero conectada, 0 = nula. */
+void ssd1306_draw_signal_bars(int x, int y, int filled)
+{
+    static const int heights[3] = { 3, 5, 7 };
+
+    if (filled < 0) filled = 0;
+    if (filled > 3) filled = 3;
+
+    for (int b = 0; b < 3; b++) {
+        for (int col = 0; col < 2; col++) {
+            for (int yy = 0; yy < 8; yy++) {
+                int py = y + yy;
+                if (py < 0 || py >= OLED_HEIGHT) {
+                    continue;
+                }
+                int px = x + b * 3 + col;
+                if (px < 0 || px >= OLED_WIDTH) {
+                    continue;
+                }
+                bool on;
+                if (b < filled) {
+                    on = yy >= 8 - heights[b];
+                } else {
+                    on = yy == 8 - heights[b] || yy == 7;
+                }
+                if (on) {
+                    s_buf[(py / 8) * OLED_WIDTH + px] |= (uint8_t)(1u << (py % 8));
+                }
+            }
+        }
+    }
+}
+
 esp_err_t ssd1306_flush(void)
 {
     static uint8_t chunk[OLED_WIDTH + 1];

@@ -250,22 +250,22 @@ static ota_gateway_t s_ota_gw;
 static uint8_t s_ota_target_key[16];
 static int s_ota_last_pct = -1;
 
-/* Fila de estado Wi-Fi de la OLED (monocroma): OK / reintentando / sin
- * credenciales + canal. Nunca incluye SSID ni password. */
-static void hub_wifi_status_text(char *buf, size_t len)
+/* Barritas estilo GSM segun RSSI: 3 = excelente (>= -55), 2 = estable
+ * (>= -70), 1 = mala pero conectada (>= -80), 0 = nula o sin IP.
+ * Los detalles (canal, rssi exacto) siguen disponibles en `ver`. */
+static int hub_wifi_bars(void)
 {
-    if (s_sta_got_ip) {
-        uint8_t ch = 0;
-        wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
-        if (esp_wifi_get_channel(&ch, &sec) != ESP_OK) {
-            ch = 0;
-        }
-        snprintf(buf, len, "WIFI OK ch%u", (unsigned)ch);
-    } else if (wifi_store_present()) {
-        snprintf(buf, len, "WIFI ..");
-    } else {
-        snprintf(buf, len, "WIFI --");
+    if (!s_sta_got_ip) {
+        return 0;
     }
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) {
+        return 0;
+    }
+    if (ap.rssi >= -55) return 3;
+    if (ap.rssi >= -70) return 2;
+    if (ap.rssi >= -80) return 1;
+    return 0;
 }
 
 static void hub_render(void);
@@ -428,9 +428,7 @@ static void hub_render(void)
     }
 
     ssd1306_clear();
-    char status[24];
-    hub_wifi_status_text(status, sizeof(status));
-    ssd1306_draw_text(0, 0, status);
+    ssd1306_draw_signal_bars(OLED_WIDTH - 8, 0, hub_wifi_bars());
     if (count == 0) {
         ssd1306_draw_text(0, 8, "ESP-NOW hub");
         ssd1306_draw_text(0, 24, "esperando nodos...");
