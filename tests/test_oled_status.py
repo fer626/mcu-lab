@@ -16,24 +16,15 @@ def read(rel):
 
 
 class OledWifiStatusTests(unittest.TestCase):
-    def test_hub_render_draws_wifi_status_row_on_top(self):
+    def test_status_row_replaced_by_signal_bars(self):
+        """Diseno acordado: la fila 0 ya no es texto WIFI OK sino barritas
+        GSM (ver tests/test_oled_bars.py); esta suite conserva el layout."""
         main = read("main/main.c")
-        body = main[main.index("static void hub_render(void)\n{"):
-                    main.index("static void hub_task(")]
-        self.assertIn("hub_wifi_status_text", body)
-        self.assertIn('ssd1306_draw_text(0, 0, ', body)
+        start = main.index("static void hub_render(void)\n{")
+        end = main.index("static int cmd_ota_hub")
+        body = main[start:end]
         # Nodos desplazados debajo de la fila de estado (y = 8 + i*16).
         self.assertIn("8 + i * 16", body)
-
-    def test_status_text_covers_three_states_with_channel(self):
-        main = read("main/main.c")
-        body = main[main.index("static void hub_wifi_status_text"):
-                    main.index("static void hub_render(void)\n{")]
-        self.assertIn('"WIFI OK ch%u"', body)
-        self.assertIn('"WIFI .."', body)
-        self.assertIn('"WIFI --"', body)
-        # Sin credenciales en la fila de estado.
-        self.assertNotIn("cred", body.replace("credenciales", ""))
 
     def test_visible_nodes_reduced_for_status_row(self):
         main = read("main/main.c")
