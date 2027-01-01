@@ -14,9 +14,11 @@ message passes an AES-128-GCM tag check and a sequence-number check.
 
 - Prints chip info and MAC address on boot.
 - S3 hub: broadcasts a public `hola` every 30 s (trigger only, no secret) and
-  renders on the OLED a top **Wi-Fi status row** (`WIFI OK ch1` / `WIFI ..`
-  retrying / `WIFI --` no credentials) plus the name + message of each node
-  that answers **with a valid tag**.
+  renders on the OLED **GSM-style Wi-Fi signal bars** (3 filled = excellent,
+  2 = stable, 1 = weak but connected, hollow = no connection) plus the name +
+  message of each node that answers **with a valid tag**. The display also
+  self-heals: if the panel loses any power rail (VCC/GND) the hub detects the
+  I2C failures and retries the init every 10 s, reviving it without a reboot.
 - C3 node: replies `"Hola mundo, Neko"` encrypted with a key derived from the
   shared seed and its own MAC, with `src`, `dst`, `seq` and the header as AAD.
 - Replay is rejected: a repeated `seq` is dropped before decryption.
@@ -115,9 +117,11 @@ AES-128-GCM y la comprobación de secuencia.
 
 - Muestra info del chip y la MAC al arrancar.
 - Hub S3: difunde un `hola` público cada 30 s (solo disparador) y muestra en la
-  OLED una **fila superior de estado Wi-Fi** (`WIFI OK ch1` / `WIFI ..`
-  reintentando / `WIFI --` sin credenciales) y debajo el nombre + mensaje de
-  cada nodo que responde **con tag válido**.
+  OLED **barritas de señal Wi-Fi estilo GSM** (3 llenas = excelente, 2 =
+  estable, 1 = mala pero conectada, huecas = sin conexión) y debajo el nombre
+  + mensaje de cada nodo que responde **con tag válido**. La pantalla además
+  se auto-cura: si el panel pierde cualquier rail (VCC/GND), el hub detecta
+  los fallos I2C y reintenta el init cada 10 s, reviviéndola sin reiniciar.
 - Nodo C3: responde `"Hola mundo, Neko"` cifrado con una clave derivada de la
   semilla compartida y su propia MAC, con `src`, `dst`, `seq` y la cabecera
   como AAD.
