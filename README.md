@@ -18,10 +18,11 @@ message passes an AES-128-GCM tag check and a sequence-number check.
   2 = stable, 1 = weak but connected, hollow = no connection) plus the name +
   message of each node that answers **with a valid tag**. The display also
   self-heals without reads (the SSD1306 I2C read path is optional and most
-  cheap modules skip it): the hub probes the panel presence by ACK and
-  re-runs the init on a 10-second period, so a cut power rail — even one
-  reconnected faster than a probe — leaves the display black for at most
-  one period, with no reboot.
+  cheap modules skip it): the hub probes the panel presence by ACK on a
+  10-second period and sends an invisible heartbeat — re-setup without
+  ever switching the display off plus a redraw of the same content — so a
+  cut power rail, even reconnected faster than a probe, leaves the panel
+  dark for at most one period with no visible blink and no reboot.
 - C3 node: replies `"Hola mundo, Neko"` encrypted with a key derived from the
   shared seed and its own MAC, with `src`, `dst`, `seq` and the header as AAD.
 - Replay is rejected: a repeated `seq` is dropped before decryption.
@@ -125,9 +126,11 @@ AES-128-GCM y la comprobación de secuencia.
   + mensaje de cada nodo que responde **con tag válido**. La pantalla además
   se auto-cura sin lecturas (el modo read I2C del SSD1306 es opcional y la
   mayoría de los módulos económicos no lo implementan): el hub sondea la
-  presencia del panel por ACK y re-ejecuta el init en un período de 10
-  segundos, así un rail cortado — incluso reconectado más rápido que un
-  sondeo — deja la pantalla negra a lo sumo un período, sin reiniciar.
+  presencia del panel por ACK en un período de 10 segundos y envía un
+  latido invisible — re-setup sin apagar jamás el display más el redibujo
+  del mismo contenido — así un rail cortado, incluso reconectado más
+  rápido que un sondeo, deja el panel oscuro a lo sumo un período, sin
+  parpadeo visible ni reinicio.
 - Nodo C3: responde `"Hola mundo, Neko"` cifrado con una clave derivada de la
   semilla compartida y su propia MAC, con `src`, `dst`, `seq` y la cabecera
   como AAD.
