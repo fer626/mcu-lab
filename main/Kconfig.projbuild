@@ -1,0 +1,31 @@
+menu "Neko slave capabilities"
+
+    # Arquitectura maestro/esclavo (decision de diseno del proyecto):
+    #   - ESP-NOW es el nucleo OBLIGATORIO de todos los esclavos: no es
+    #     una opcion, no aparece aqui.
+    #   - Wi-Fi/LAN vive SOLO en el maestro (seccion ESP32-S3); los
+    #     esclavos jamas se asocian (contrato: tests/test_architecture.py).
+    #   - Las capacidades opcionales del esclavo se activan por perfil de
+    #     build y se le 'cargan' via FOTA desde el maestro para
+    #     mantenimiento (variante de debug), devolviendo la variante
+    #     ligera al terminar.
+    #
+    # TODO codigo OLED/BLE de la seccion del nodo debe vivir tras su
+    # guard; los defaults garantizan que un esclavo de produccion no
+    # lleva nada que su proposito no pida.
+
+    config NEKO_SLAVE_OLED
+        bool "Slave: SSD1306 OLED support"
+        default n
+        help
+            Compile the node-side OLED driver (for bench/debug slaves
+            fitted with a display). Production slaves keep this off.
+
+    config NEKO_SLAVE_BLE
+        bool "Slave: Bluetooth LE support"
+        default n
+        help
+            Compile the node-side BLE stack (future provisioning and
+            maintenance access). Production slaves keep this off.
+
+endmenu
