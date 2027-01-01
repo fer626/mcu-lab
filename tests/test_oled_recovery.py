@@ -54,18 +54,33 @@ class OledRecoveryTests(unittest.TestCase):
         self.assertRegex(body, r"ssd1306_progress\([^)]*\)\s*!=\s*ESP_OK")
         self.assertIn("s_oled_ok = false", body)
 
-    def test_healthcheck_reads_the_display_status(self):
-        """Deteccion independiente del trafico: el panel puede volver a
-        ACK-ear con el display apagado (rail cortado y reconectado);
-        solo la lectura del registro de estado lo delata."""
+    def test_healthcheck_is_probe_only(self):
+        """La lectura del registro de estado del SSD1306 es OPCIONAL segun
+        datasheet y este modulo no la implementa (ACK pero basura): el
+        healthcheck quedo en falso-negativo perpetuo. El driver es solo
+        escrituras + sondeo de presencia (address-ACK)."""
         header = read("main/ssd1306.h")
-        self.assertIn("esp_err_t ssd1306_healthcheck(void);", header)
+        self.assertIn("bool ssd1306_present(void);", header)
         src = read("main/ssd1306.c")
-        body = src[src.index("esp_err_t ssd1306_healthcheck"):
+        body = src[src.index("bool ssd1306_present"):
                    src.index("void ssd1306_draw_signal_bars")]
         self.assertIn("i2c_master_probe", body)
-        self.assertIn("i2c_master_transmit_receive", body)
-        self.assertIn("0x40", body)
+        self.assertNotIn("i2c_master_transmit_receive", body)
+        self.assertNotIn("ssd1306_healthcheck", src)
+
+    def test_hub_task_refreshes_the_panel_periodically(self):
+        """Refresco incondicional cada periodo: un panel reconectado a
+        medias (display apagado pero ACK) queda re-configurado sin
+        depender de lecturas ni del trafico de nodos."""
+        main = read("main/main.c")
+        body = main[main.index("static void hub_task"):
+                    main.index("static void node_repl_start")]
+        self.assertIn("ssd1306_present()", body)
+        self.assertIn("s_oled_ok = false", body)
+        # El camino sano tambien re-init y redibuja.
+        healthy = body[body.index("if (s_oled_ok)"):]
+        self.assertIn("ssd1306_init()", healthy)
+        self.assertIn("hub_render()", healthy)
 
     def test_hub_task_retries_oled_periodically(self):
         main = read("main/main.c")
@@ -79,7 +94,7 @@ class OledRecoveryTests(unittest.TestCase):
         main = read("main/main.c")
         body = main[main.index("static void hub_task"):
                     main.index("static void node_repl_start")]
-        self.assertIn("ssd1306_healthcheck()", body)
+        self.assertIn("ssd1306_present()", body)
         self.assertIn("s_oled_ok = false", body)
 
 
