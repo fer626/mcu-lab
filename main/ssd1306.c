@@ -349,14 +349,18 @@ void ssd1306_draw_signal_bars(int x, int y, int filled)
     if (filled < 0) filled = 0;
     if (filled > 3) filled = 3;
 
+    /* Barritas estilo GSM: 3 px de ancho con hueco de 1 px entre ellas.
+     * Llena = rectangulo solido; vacia = mismo rectangulo con el
+     * contorno completo (arriba, abajo, costados) e interior hueco,
+     * legible para cualquiera, no solo para quien conoce la simbologia. */
     for (int b = 0; b < 3; b++) {
-        for (int col = 0; col < 2; col++) {
+        for (int col = 0; col < 3; col++) {
             for (int yy = 0; yy < 8; yy++) {
                 int py = y + yy;
                 if (py < 0 || py >= OLED_HEIGHT) {
                     continue;
                 }
-                int px = x + b * 3 + col;
+                int px = x + b * 4 + col;
                 if (px < 0 || px >= OLED_WIDTH) {
                     continue;
                 }
@@ -364,7 +368,8 @@ void ssd1306_draw_signal_bars(int x, int y, int filled)
                 if (b < filled) {
                     on = yy >= 8 - heights[b];
                 } else {
-                    on = yy == 8 - heights[b] || yy == 7;
+                    on = (col == 0 || col == 2) ||
+                         (yy == 8 - heights[b] || yy == 7);
                 }
                 if (on) {
                     s_buf[(py / 8) * OLED_WIDTH + px] |= (uint8_t)(1u << (py % 8));

@@ -432,7 +432,7 @@ static void hub_render(void)
     }
 
     ssd1306_clear();
-    ssd1306_draw_signal_bars(OLED_WIDTH - 8, 0, hub_wifi_bars());
+    ssd1306_draw_signal_bars(OLED_WIDTH - 11, 0, hub_wifi_bars());
     if (count == 0) {
         ssd1306_draw_text(0, 8, "ESP-NOW hub");
         ssd1306_draw_text(0, 24, "esperando nodos...");
