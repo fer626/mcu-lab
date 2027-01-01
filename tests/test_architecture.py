@@ -14,7 +14,13 @@ Decision de diseno acordada con el usuario:
 import os
 import unittest
 
+import re
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+_COND = re.compile(r"^\s*#\s*(if|ifdef|ifndef)\b")
+_IF_S3 = re.compile(r"^\s*#\s*if\s+CONFIG_IDF_TARGET_ESP32S3")
+_ELIF_C3 = re.compile(r"^\s*#\s*elif\s+CONFIG_IDF_TARGET_ESP32C3")
 
 
 def read(rel):
@@ -22,31 +28,41 @@ def read(rel):
         return f.read()
 
 
+def _branch_end(lines, i):
+    """Linea que cierra la rama abierta en lines[i], respetando anidado."""
+    depth = 0
+    for j in range(i + 1, len(lines)):
+        ln = lines[j]
+        if _COND.match(ln):
+            depth += 1
+        elif ln.lstrip().startswith("#endif"):
+            if depth == 0:
+                return j
+            depth -= 1
+        elif depth == 0 and (ln.lstrip().startswith("#elif") or
+                             ln.lstrip().startswith("#else")):
+            return j
+    return len(lines)
+
+
 def sections(main):
     """Regiones compiladas para cada target.
 
     El archivo tiene varios bloques #if S3/#elif C3 (espnow_init, la
-    seccion grande y app_main): se recogen TODAS las ramas de cada
-    target para que ningun codigo se escape del contrato."""
+    seccion grande y app_main) y algunos anidan mas #if dentro: se
+    recogen TODAS las ramas de cada target con su profundidad real para
+    que ningun codigo se escape del contrato."""
+    lines = main.splitlines(keepends=True)
     hub_parts = []
     node_parts = []
-    pos = 0
-    while True:
-        elif_pos = main.find("#elif CONFIG_IDF_TARGET_ESP32C3", pos)
-        if elif_pos < 0:
-            hub_parts.append(main[pos:])
-            break
-        hub_parts.append(main[pos:elif_pos])
-        end = main.find("\n#endif", elif_pos)
-        node_parts.append(main[elif_pos:end])
-        pos = end + len("\n#endif")
-    # Del 'hub' se descartan los prologos comunes; basta unir todo.
-    hub = "\n".join(hub_parts)
-    # Recorte: solo desde el primer #if ESP32S3 (el resto es comun).
-    first_if = hub.index("#if CONFIG_IDF_TARGET_ESP32S3")
-    hub = hub[first_if:]
-    node = "\n".join(node_parts)
-    return hub, node
+    for i, ln in enumerate(lines):
+        if _IF_S3.match(ln):
+            j = _branch_end(lines, i)
+            hub_parts.append("".join(lines[i + 1:j]))
+        elif _ELIF_C3.match(ln):
+            j = _branch_end(lines, i)
+            node_parts.append("".join(lines[i + 1:j]))
+    return "\n".join(hub_parts), "\n".join(node_parts)
 
 
 class SlaveNeverWifiTests(unittest.TestCase):
@@ -96,6 +112,25 @@ class SlaveCapabilityProfilesTests(unittest.TestCase):
         for cap, marker in (("OLED", "ssd1306_"), ("BLE", "esp_bt_")):
             self.assertNotIn(marker, node,
                               f"capacidad {cap} sin guard en el nodo")
+
+
+class MultiMasterTests(unittest.TestCase):
+    def test_node_replies_to_whichever_hub_triggered(self):
+        """Multi-maestro: el nodo responde a la MAC que envio el disparo
+        (pkt.src), sin MACs de maestro quemadas; cualquier maestro con
+        la misma semilla autentica la respuesta."""
+        main = read("main/main.c")
+        _, node = sections(main)
+        self.assertIn("esp_now_send(pkt.src", node)
+        self.assertNotIn("s_hub_mac", node)
+
+    def test_node_key_comes_from_its_own_mac(self):
+        """La clave del nodo se deriva de su PROPIA MAC + DEVICE_SEED:
+        no hay emparejamiento maestro->nodo que romper al anadir
+        maestros a la red."""
+        main = read("main/main.c")
+        _, node = sections(main)
+        self.assertIn("device_key_derive(DEVICE_SEED, mac, s_node_key)", node)
 
 
 if __name__ == "__main__":

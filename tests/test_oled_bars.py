@@ -23,9 +23,20 @@ class OledSignalBarsTests(unittest.TestCase):
         src = read("main/ssd1306.c")
         body = src[src.index("void ssd1306_draw_signal_bars"):
                    src.index("esp_err_t ssd1306_flush")]
-        # Tres alturas crecientes y el vacio se distingue del lleno.
+        # Tres alturas crecientes, barras de 3 px con hueco de 1 px.
         self.assertIn("{ 3, 5, 7 }", body)
-        self.assertIn("filled", body)
+        self.assertIn("x + b * 4", body)
+        # Vacia = rectangulo con contorno completo (arriba, abajo,
+        # costados) e interior hueco; llena = solida.
+        self.assertIn("col == 0 || col == 2", body)
+        self.assertIn("yy == 8 - heights[b] || yy == 7", body)
+
+    def test_hub_renders_bars_in_the_status_row(self):
+        main = read("main/main.c")
+        body = main[main.index("static void hub_render(void)\n{"):
+                    main.index("static int cmd_ota_hub")]
+        self.assertIn("ssd1306_draw_signal_bars", body)
+        self.assertIn("OLED_WIDTH - 11", body)
 
     def test_hub_maps_rssi_to_bar_levels(self):
         main = read("main/main.c")
