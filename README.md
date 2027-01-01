@@ -18,8 +18,8 @@ message passes an AES-128-GCM tag check and a sequence-number check.
   2 = stable, 1 = weak but connected, hollow = no connection) plus the name +
   message of each node that answers **with a valid tag**. The display also
   self-heals: if the panel loses any power rail (VCC/GND) the hub probes its
-  status register every 10 seconds — independent of node traffic — detects the
-  failure and re-runs the init, reviving it without a reboot.
+  status register on a 10-second period — independent of node traffic —
+  detects the failure and re-runs the init, reviving it without a reboot.
 - C3 node: replies `"Hola mundo, Neko"` encrypted with a key derived from the
   shared seed and its own MAC, with `src`, `dst`, `seq` and the header as AAD.
 - Replay is rejected: a repeated `seq` is dropped before decryption.
@@ -122,8 +122,8 @@ AES-128-GCM y la comprobación de secuencia.
   estable, 1 = mala pero conectada, huecas = sin conexión) y debajo el nombre
   + mensaje de cada nodo que responde **con tag válido**. La pantalla además
   se auto-cura: si el panel pierde cualquier rail (VCC/GND), el hub sondea su
-  registro de estado cada 10 segundos — independiente del tráfico de nodos —
-  detecta la caída y reintenta el init, reviviéndola sin reiniciar.
+  registro de estado en un período de 10 segundos — independiente del tráfico
+  de nodos — detecta la caída y reintenta el init, reviviéndola sin reiniciar.
 - Nodo C3: responde `"Hola mundo, Neko"` cifrado con una clave derivada de la
   semilla compartida y su propia MAC, con `src`, `dst`, `seq` y la cabecera
   como AAD.
