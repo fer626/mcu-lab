@@ -233,6 +233,10 @@ static int cmd_ver(int argc, char **argv)
  * de 3 roles (tinaco, bomba, cisterna). Reintento de panel caido/enchufado. */
 #define VISIBLE_NODES 3
 #define OLED_RETRY_PERIOD_MS 10000
+/* Latido Wi-Fi: si hay credenciales pero no IP (AP fijado muerto, router
+ * reiniciado, malla reorganizada), re-escanear y reintentar de forma
+ * periodica e independiente del evento DISCONNECTED. */
+#define WIFI_HEARTBEAT_PERIOD_MS 30000
 
 typedef struct {
     bool     used;
@@ -762,6 +766,7 @@ static void hub_task(void *arg)
     (void)arg;
     TickType_t last_send = xTaskGetTickCount() - pdMS_TO_TICKS(SEND_PERIOD_MS);
     TickType_t last_oled_try = 0;
+    TickType_t last_wifi_try = 0;
 
     while (1) {
         rx_packet_t pkt;
@@ -800,6 +805,21 @@ static void hub_task(void *arg)
                     ESP_LOGI(TAG, "OLED recuperada");
                     hub_render();
                 }
+            }
+        }
+
+        /* Wi-Fi robusta (misma leccion que la OLED): el reintento por
+         * evento DISCONNECTED no basta si el AP fijado (BSSID) murio.
+         * Re-escanear, re-elegir un AP vivo del SSID y reconectar. */
+        if (wifi_store_present() && !s_sta_got_ip &&
+            now - last_wifi_try >= pdMS_TO_TICKS(WIFI_HEARTBEAT_PERIOD_MS)) {
+            last_wifi_try = now;
+            wifi_credentials_t cred;
+            if (wifi_store_load(&cred) == ESP_OK) {
+                ESP_LOGW(TAG, "STA sin IP: re-escaneo y reintento");
+                hub_wifi_pick_bssid(&cred);
+                hub_wifi_apply(&cred);
+                (void)esp_wifi_connect();
             }
         }
     }
