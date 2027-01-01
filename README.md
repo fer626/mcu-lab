@@ -248,7 +248,10 @@ wifi                      # estado: credenciales en NVS, con/sin IP, canal
 wifi clear                # borra credenciales y se desconecta
 ```
 
-Tras cada arranque el hub reintenta la asociación por sí solo. En mallas con
+Tras cada arranque el hub reintenta la asociación por sí solo, y un latido
+de 30 segundos re-escanea y re-elige un AP vivo del SSID si se pierde la IP
+(p. ej. si el router reinició o el AP fijado murió), sin depender de eventos.
+En mallas con
 varios AP del mismo SSID en canales distintos, el comando escanea y **fija el
 BSSID del AP que esté en el canal ESP-NOW** (guardado en NVS), porque si el
 hub vaga a otro canal el enlace con los nodos se rompe. El firmware
