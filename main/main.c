@@ -237,6 +237,9 @@ static int cmd_ver(int argc, char **argv)
  * reiniciado, malla reorganizada), re-escanear y reintentar de forma
  * periodica e independiente del evento DISCONNECTED. */
 #define WIFI_HEARTBEAT_PERIOD_MS 30000
+/* Evidencia de vida tras un END con ACK final perdido: el nodo debe
+ * responder su siguiente hola autenticado dentro de este plazo. */
+#define OTA_LIVENESS_TIMEOUT_MS 40000
 
 typedef struct {
     bool     used;
@@ -494,7 +497,23 @@ static int cmd_ota_hub(int argc, char **argv)
     }
     device_key_derive(DEVICE_SEED, dst->mac, s_ota_target_key);
     ota_gateway_set_target(&s_ota_gw, target, s_ota_target_key);
-    if (ota_gateway_start(&s_ota_gw, argv[1]) != ESP_OK) {
+    int64_t before_us = esp_timer_get_time();
+    esp_err_t rc = ota_gateway_start(&s_ota_gw, argv[1]);
+    if (rc == ESP_ERR_INVALID_STATE) {
+        /* END con ACK final perdido: el nodo reinicio tras commit.
+         * Exito solo con evidencia: que responda su siguiente hola. */
+        int64_t deadline_us = before_us + (int64_t)OTA_LIVENESS_TIMEOUT_MS * 1000;
+        while (esp_timer_get_time() < deadline_us) {
+            if (dst->last_seen_us > before_us) {
+                printf("ota: transferencia confirmada (nodo reinicio y ya responde)\n");
+                return 0;
+            }
+            vTaskDelay(pdMS_TO_TICKS(500));
+        }
+        printf("ota: commit asumido pero el nodo no responde tras reiniciar; revisalo\n");
+        return 1;
+    }
+    if (rc != ESP_OK) {
         printf("ota: transferencia fallida (revisa logs)\n");
         return 1;
     }
@@ -1064,6 +1083,14 @@ static void node_task(void *arg)
                 ack_len > 0 && node_add_peer(pkt.src)) {
                 node_seq_save();
                 esp_now_send(pkt.src, ack, ack_len);
+                /* END committeado: el ACK ya salio por radio; dar tiempo
+                 * a que la pila ESP-NOW lo transmita y reiniciar en la
+                 * imagen nueva. */
+                if (s_ota_rx.restart_pending) {
+                    ESP_LOGW(TAG, "END confirmado; reiniciando en nueva imagen");
+                    vTaskDelay(pdMS_TO_TICKS(500));
+                    esp_restart();
+                }
             }
             continue;
         }

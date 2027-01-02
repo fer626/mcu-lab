@@ -318,8 +318,10 @@ esp_err_t ota_receiver_handle(ota_receiver_t *r, const uint8_t *frame, size_t le
     send_reply(r, &h, status, offset, *tx_seq, key, ack, ack_len);
 
     if (h.type == OTA_T_END && status == OTA_ST_OK) {
-        vTaskDelay(pdMS_TO_TICKS(80));   /* dejar salir el ACK antes del reboot */
-        esp_restart();
+        /* NUNCA reiniciar aqui: el ACK sellado todavia no salio por
+         * radio (lo envia el llamador al retornar). Marcar y dejar que
+         * node_task transmita, espere y recien entonces reinicie. */
+        r->restart_pending = true;
     }
     return ESP_OK;
 }

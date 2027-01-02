@@ -21,6 +21,10 @@ typedef struct {
     uint16_t             chunks_since_save;
     bool                 active;
     bool                 rollback_detected;
+    /* END committeado: el llamador debe enviar el ACK final por radio y
+     * recien entonces reiniciar (el reinicio NUNCA ocurre dentro del
+     * handler o el ACK no saldria jamas). */
+    bool                 restart_pending;
 } ota_receiver_t;
 
 /* Carga identidad y estado OTA desde NVS; restaura el SHA por relectura si
