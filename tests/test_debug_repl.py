@@ -21,14 +21,18 @@ def read(rel):
 
 
 class EndSemanticsTests(unittest.TestCase):
-    def test_gateway_treats_bad_session_end_as_committed(self):
+    def test_gateway_treats_bad_session_end_as_commit_pending_liveness(self):
+        """Tras ver el total ACKed, un END con BAD_SESSION significa que
+        el nodo commitio, su ACK final se perdio y reinicio: el gateway
+        NO declara exito a ciegas; devuelve un codigo distinguible y el
+        caller verifica vida real (el nodo respondiendo su siguiente
+        hola autenticado) antes de confirmar."""
         src = read("main/ota_gateway.c")
         body = src[src.index("static esp_err_t send_meta"):
                    src.index("esp_err_t ota_gateway_start")]
-        # Tras ver el total ACKed, un END con BAD_SESSION significa que
-        # el nodo commitio y reinicio antes de que llegara su ACK.
         self.assertIn("OTA_ST_BAD_SESSION", body)
         self.assertIn("type == OTA_T_END", body)
+        self.assertIn("ESP_ERR_INVALID_STATE", body)
 
 
 class VerCommandTests(unittest.TestCase):
