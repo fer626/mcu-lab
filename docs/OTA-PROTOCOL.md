@@ -75,7 +75,12 @@ Estados del receptor: `IDLE`, `RECEIVING`, `COMMITTING`, `BOOT_TEST`.
   - `CRC32` inválido ⇒ `OTA_NACK(BAD_CRC, offset=state.offset)`.
 - **`OTA_END`:** exige `state.offset == total_len`, meta idéntica a `BEGIN` y
   `SHA256` acumulado igual al declarado; si no ⇒ `OTA_NACK(BAD_SHA256)`.
-  Al aceptar, pasa a `COMMITTING`, marca la partición de arranque y reinicia.
+  Al aceptar, pasa a `COMMITTING`, marca la partición de arranque y sella su
+  ACK final (`restart_pending`); el handler NUNCA reinicia: el llamador
+  transmite el ACK por radio, espera 500 ms y recién entonces reinicia en la
+  imagen nueva. Si el gateway pierde ese ACK final (el nodo ya reinició), no
+  asume éxito: espera a que el nodo responda su siguiente `hola` autenticado
+  (hasta 40 s) antes de confirmar la transferencia.
 - **Anti-replay:** `seq` del emisor debe ser estrictamente mayor que el último
   `seq` aceptado para ese `session_id`; se persiste en NVS.
 - **Persistencia:** `ota_session`, `ota_offset`, `ota_sha256`, `ota_state`,
